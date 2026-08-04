@@ -4,7 +4,7 @@ const RendererRegistry = {
     return DarkMatterRenderer;
   },
   redshift: async () => {
-    const { RedshiftRenderer } = await import('../renderers/RedshiftRenderer.js');
+    const { RedshiftRenderer } = await import('../renderers/RedshiftRenderer.js?v=m9-1');
     return RedshiftRenderer;
   },
   eventHorizon: async () => {
@@ -110,7 +110,7 @@ export class SceneRouter {
 
     switch (eventType) {
       case 'scroll':
-        this.currentScene.onScroll(data.deltaY, data.deltaX);
+        this.currentScene.onScroll(data.deltaY, data.deltaX, data.shiftKey === true);
         break;
       case 'dragStart':
         this.currentScene.onDragStart(data.x, data.y);

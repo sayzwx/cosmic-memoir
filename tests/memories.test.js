@@ -293,4 +293,51 @@ describe('memories.json data integrity', () => {
     expect(hidden.meta.isHidden).toBe(true);
     expect(hidden.meta.chapterIndex).toBe(memory.meta.chapterIndex);
   });
+
+  // ─── M9 spectralMemories ───
+
+  const VALID_CRYSTAL_SHAPES = [
+    'tetrahedron', 'hexahedron', 'octagram', 'doubleHelix', 'dodecahedronFrag'
+  ];
+
+  it('test_m9MemoriesHaveFiveSpectralMemories', () => {
+    const m9 = memories.filter(item => item.celestialType === 'redshift');
+    expect(m9.length).toBeGreaterThanOrEqual(2);
+    m9.forEach(memory => {
+      expect(Array.isArray(memory.media.spectralMemories)).toBe(true);
+      expect(memory.media.spectralMemories).toHaveLength(5);
+    });
+  });
+
+  it('test_m9SpectralMemoriesHaveValidShapesAndPositions', () => {
+    const m9 = memories.find(item => item.celestialType === 'redshift');
+    const spectra = m9.media.spectralMemories;
+    spectra.forEach(item => {
+      expect(VALID_CRYSTAL_SHAPES).toContain(item.crystalShape);
+      expect(typeof item.title).toBe('string');
+      expect(item.title.trim().length).toBeGreaterThan(0);
+      expect(typeof item.body).toBe('string');
+      expect(typeof item.eraTexture).toBe('string');
+      expect(typeof item.energyColor).toBe('string');
+      expect(item.energyColor).toMatch(/^#([0-9a-fA-F]{6})$/);
+      if (item.axisT !== null) {
+        expect(item.axisT).toBeGreaterThanOrEqual(0);
+        expect(item.axisT).toBeLessThanOrEqual(1);
+      }
+    });
+  });
+
+  it('test_m9SpectralMemoryShapesAreUnique', () => {
+    const m9 = memories.find(item => item.celestialType === 'redshift');
+    const shapes = m9.media.spectralMemories.map(item => item.crystalShape);
+    expect(new Set(shapes).size).toBe(shapes.length);
+  });
+
+  it('test_m9CounterflowRemnantRequiresCapture', () => {
+    const m9 = memories.find(item => item.celestialType === 'redshift');
+    const counterflow = m9.media.spectralMemories.find(item => item.crystalShape === 'doubleHelix');
+    expect(counterflow).toBeDefined();
+    expect(counterflow.axisT).toBe(null);
+    expect(counterflow.zRedshift).toBe(null);
+  });
 });

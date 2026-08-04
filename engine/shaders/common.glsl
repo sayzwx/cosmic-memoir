@@ -71,3 +71,38 @@ mat2 cm_rotate2D(float angle) {
     float s = sin(angle);
     return mat2(c, -s, s, c);
 }
+
+vec3 cm_spectrumLUT(float t) {
+    vec3 stops[6];
+    stops[0] = vec3(0.35, 0.61, 1.0);
+    stops[1] = vec3(0.30, 0.85, 0.91);
+    stops[2] = vec3(0.37, 0.88, 0.54);
+    stops[3] = vec3(0.94, 0.85, 0.31);
+    stops[4] = vec3(0.95, 0.61, 0.24);
+    stops[5] = vec3(0.76, 0.21, 0.23);
+    float x = clamp(t, 0.0, 1.0) * 5.0;
+    int i = int(floor(x));
+    i = clamp(i, 0, 4);
+    float u = fract(x);
+    return mix(stops[i], stops[i + 1], u);
+}
+
+vec3 cm_eraColor(float t, vec2 uv, float uTime) {
+    vec3 base = cm_spectrumLUT(t);
+    float grain = cm_fbm6(uv * 3.0 + vec2(uTime * 0.02, 0.0));
+    float plasma = cm_fbm6(uv * 6.0 - vec2(0.0, uTime * 0.03));
+    vec3 color = base * (0.55 + grain * 0.5);
+    float hot = smoothstep(0.55, 0.85, plasma);
+    color = mix(color, vec3(1.0), hot * 0.5);
+    return color;
+}
+
+vec3 cm_spectralDispersion(vec2 p) {
+    float blueEnd = smoothstep(0.5, 0.06, p.y);
+    float redEnd = smoothstep(-0.5, -0.06, -p.y);
+    float mid = 1.0 - blueEnd - redEnd;
+    vec3 blue = vec3(0.35, 0.61, 1.0);
+    vec3 gold = vec3(0.95, 0.8, 0.45);
+    vec3 red = vec3(0.76, 0.21, 0.23);
+    return blue * blueEnd + gold * mid + red * redEnd;
+}

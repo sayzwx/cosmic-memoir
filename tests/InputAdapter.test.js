@@ -29,11 +29,12 @@ describe('InputAdapter', () => {
   });
 
   /** 辅助：触发 wheel 事件 */
-  function dispatchWheel(deltaY, deltaX = 0, ctrlKey = false) {
+  function dispatchWheel(deltaY, deltaX = 0, ctrlKey = false, shiftKey = false) {
     element.dispatchEvent(new WheelEvent('wheel', {
       deltaY,
       deltaX,
       ctrlKey,
+      shiftKey,
       bubbles: true,
       cancelable: true
     }));
@@ -88,7 +89,7 @@ describe('InputAdapter', () => {
     dispatchWheel(100, 0, false);
 
     expect(cb).toHaveBeenCalledTimes(1);
-    expect(cb).toHaveBeenCalledWith({ deltaY: 100, deltaX: 0, ctrlKey: false });
+    expect(cb).toHaveBeenCalledWith({ deltaY: 100, deltaX: 0, ctrlKey: false, shiftKey: false });
   });
 
   it('test_onScroll_wheelWithCtrlKey_passesCtrlKey', () => {
@@ -97,7 +98,7 @@ describe('InputAdapter', () => {
 
     dispatchWheel(50, 10, true);
 
-    expect(cb).toHaveBeenCalledWith({ deltaY: 50, deltaX: 10, ctrlKey: true });
+    expect(cb).toHaveBeenCalledWith({ deltaY: 50, deltaX: 10, ctrlKey: true, shiftKey: false });
   });
 
   // ─── dragStart ───

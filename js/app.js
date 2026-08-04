@@ -21,6 +21,16 @@ const m8Progress = byId('m8-progress');
 const m8Action = byId('m8-anchor-action');
 const m8List = byId('m8-entity-list');
 const m8Return = byId('m8-return-overview');
+const m9 = byId('m9-experience');
+const m9Chapter = byId('m9-chapter');
+const m9Age = byId('m9-age');
+const m9PanelTitle = byId('m9-panel-title');
+const m9PanelBody = byId('m9-panel-body');
+const m9Status = byId('m9-status');
+const m9RemnantCount = byId('m9-remnant-count');
+const m9Peculiar = byId('m9-peculiar-count');
+const m9Return = byId('m9-return');
+const m9List = byId('m9-remnant-list');
 
 let activeMemory = null;
 let focusedEntityId = null;
@@ -28,6 +38,9 @@ let visitedEntityIds = new Set();
 let carrierStates = new Map();
 let m8CaptionTimer = null;
 let completedMemory = null;
+let m9Spectra = [];
+let m9Revealed = new Set();
+let m9PeculiarTotal = 0;
 
 const clamp01 = value => Math.max(0, Math.min(1, Number.isFinite(Number(value)) ? Number(value) : 0));
 
@@ -201,6 +214,84 @@ function updateProgressDots() {
   }));
 }
 
+function setM9Status(text) {
+  if (!m9Status || typeof text !== 'string' || !text.trim() || m9Status.textContent === text) return;
+  m9Status.textContent = text;
+}
+
+function setM9Focus(focused) {
+  m9?.classList.toggle('has-focus', Boolean(focused));
+}
+
+function resetM9(memory) {
+  m9Spectra = Array.isArray(memory?.media?.spectralMemories) ? memory.media.spectralMemories : [];
+  m9Revealed = new Set();
+  m9PeculiarTotal = 0;
+  if (m9RemnantCount) {
+    m9RemnantCount.replaceChildren(...m9Spectra.map(item => {
+      const crystal = document.createElement('span');
+      crystal.className = 'm9-spatial__crystal';
+      crystal.dataset.remnantId = item.id || '';
+      return crystal;
+    }));
+  }
+  if (m9List) {
+    m9List.replaceChildren(...m9Spectra.map(item => {
+      const li = document.createElement('li');
+      li.dataset.remnantId = item.id || '';
+      li.textContent = `${item.title}：${item.body}。${item.alt || ''}`;
+      return li;
+    }));
+  }
+  if (m9PanelTitle) m9PanelTitle.textContent = '';
+  if (m9PanelBody) m9PanelBody.textContent = '';
+  if (m9Age) m9Age.textContent = '现在 · 138 亿岁';
+  setM9Focus(false);
+}
+
+function setM9Active(memory) {
+  const isM9 = memory?.celestialType === 'redshift' && memory.meta?.chapterIndex === 1;
+  document.body.classList.toggle('m9-active', isM9);
+  m9?.classList.toggle('is-active', isM9);
+  m9?.setAttribute('aria-hidden', String(!isM9));
+  if (m9) m9.inert = !isM9;
+  if (isM9) resetM9(memory);
+}
+
+function setM9SpectrumColor(color) {
+  if (!color || !m9) return;
+  m9.style.setProperty('--m9-accent', color);
+}
+
+function setM9SpectrumMarker(t) {
+  if (!m9) return;
+  const marker = m9.querySelector('.m9-spatial__spectrum-marker');
+  if (marker) marker.style.top = `${Math.max(4, Math.min(96, (1 - (t || 0.5)) * 100))}%`;
+}
+
+function updateM9PeculiarCount(captured, total) {
+  m9PeculiarTotal = Number(total) || m9PeculiarTotal;
+  const count = Number(captured) || 0;
+  if (!m9Peculiar) return;
+  m9Peculiar.textContent = `本动星体 ${count} / ${m9PeculiarTotal || m9Peculiar.textContent.split('/')[1]?.trim() || '—'}`;
+  m9Peculiar.classList.toggle('is-warm', count > 0);
+}
+
+function setM9RemnantRevealed(id) {
+  if (!id) return;
+  m9Revealed.add(id);
+  m9?.querySelectorAll('.m9-spatial__crystal').forEach(el => {
+    el.classList.toggle('is-revealed', m9Revealed.has(el.dataset.remnantId));
+  });
+}
+
+function setM9Panel(detail = {}) {
+  if (m9PanelTitle) m9PanelTitle.textContent = detail.title || '';
+  if (m9PanelBody) m9PanelBody.textContent = [detail.prologue, detail.body, detail.caption]
+    .filter(Boolean).join('\n\n');
+  setM9Focus(Boolean(detail.title));
+}
+
 function updateUI(memoryData) {
   if (!memoryData) return;
   const meta = memoryData.meta || {};
@@ -247,7 +338,9 @@ function updateUI(memoryData) {
   }
   updateProgressDots();
   setM8Active(memoryData);
+  setM9Active(memoryData);
   if (memoryData.celestialType === 'darkMatter') app.router.currentScene?.announceState?.();
+  if (memoryData.celestialType === 'redshift') app.router.currentScene?.announceState?.();
 }
 
 function matchesActiveMemory(detail) {
@@ -376,6 +469,82 @@ m8Return?.addEventListener('click', () => {
   if (window.dispatchEvent(request)) window.location.assign('./index.html');
 });
 
+m9Return?.addEventListener('click', () => {
+  const request = new CustomEvent('spatialMemoryReturnOverview', {
+    cancelable: true,
+    detail: { memoryId: activeMemory?.id || null }
+  });
+  if (window.dispatchEvent(request)) window.location.assign('./index.html');
+});
+
+function consumeM9Telemetry(event) {
+  const detail = event.detail || {};
+  if (!activeMemory || (detail.memoryId && detail.memoryId !== activeMemory.id)) return;
+  if (detail.capturedCount !== undefined) {
+    updateM9PeculiarCount(detail.capturedCount, detail.totalPeculiar);
+  }
+  if (detail.status && !detail.phase && !detail.t) setM9Status(detail.status);
+}
+
+window.addEventListener('redshiftReady', event => {
+  const detail = event.detail || {};
+  if (!activeMemory || (detail.memoryId && detail.memoryId !== activeMemory.id)) return;
+  if (m9Peculiar && detail.peculiarCount !== undefined) {
+    m9PeculiarTotal = Number(detail.peculiarCount) || 0;
+    m9Peculiar.textContent = `本动星体 0 / ${m9PeculiarTotal}`;
+  }
+  setM9Status('滚轮滑动时间轴；对准逆流星体停留 1 秒锁定，点击捕获。');
+});
+
+window.addEventListener('redshiftChange', event => {
+  const detail = event.detail || {};
+  if (!activeMemory || (detail.memoryId && detail.memoryId !== activeMemory.id)) return;
+  if (m9Age && detail.label) m9Age.textContent = detail.label;
+  setM9SpectrumColor(detail.color);
+  setM9SpectrumMarker(detail.t);
+  if (m9Chapter && detail.color) m9Chapter.style.color = detail.color;
+});
+
+window.addEventListener('redshiftStatus', event => {
+  const detail = event.detail || {};
+  if (!activeMemory || (detail.memoryId && detail.memoryId !== activeMemory.id)) return;
+  setM9Status(detail.status);
+});
+
+window.addEventListener('spectralRevealed', event => {
+  const detail = event.detail || {};
+  if (!activeMemory || (detail.memoryId && detail.memoryId !== activeMemory.id)) return;
+  setM9RemnantRevealed(detail.id);
+});
+
+window.addEventListener('spectralExpanded', event => {
+  const detail = event.detail || {};
+  if (!activeMemory || (detail.memoryId && detail.memoryId !== activeMemory.id)) return;
+  setM9Panel(detail);
+});
+
+window.addEventListener('peculiarCaptured', event => {
+  const detail = event.detail || {};
+  if (!activeMemory || (detail.memoryId && detail.memoryId !== activeMemory.id)) return;
+  updateM9PeculiarCount(detail.count, detail.total);
+  setM9Status(`已捕获 ${detail.count} / ${detail.total} 颗本动星体。`);
+});
+
+window.addEventListener('peculiarReleased', event => {
+  const detail = event.detail || {};
+  if (!activeMemory || (detail.memoryId && detail.memoryId !== activeMemory.id)) return;
+  updateM9PeculiarCount(detail.count, detail.total);
+});
+
+window.addEventListener('counterflowGenerated', event => {
+  const detail = event.detail || {};
+  if (!activeMemory || (detail.memoryId && detail.memoryId !== activeMemory.id)) return;
+  setM9RemnantRevealed(detail.id);
+  setM9Status('双螺旋晶体已凝结：捕获两颗本动星体，见证逆流交汇。');
+});
+
+window.addEventListener('redshiftTelemetry', consumeM9Telemetry);
+
 window.addEventListener('memoirComplete', () => {
   if (narrativePrimary) {
     narrativePrimary.textContent = '回忆录已抵达宇宙的尽头。';
@@ -395,6 +564,13 @@ document.addEventListener('keydown', event => {
   const target = event.target;
   const isInteractive = target instanceof HTMLElement &&
     (target.matches('button, a, input, textarea, select') || target.isContentEditable);
+  if (activeMemory && document.body.classList.contains('m9-active')) {
+    const handled = app.router.currentScene?.onKeyDown?.(event.key);
+    if (handled) {
+      event.preventDefault();
+      return;
+    }
+  }
   if (activeMemory && target === canvas && app.router.currentScene?.onKeyDown?.(event.key)) {
     event.preventDefault();
     return;

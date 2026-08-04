@@ -62,6 +62,35 @@ Vite multi-page site:
 - Planning is split into page experience, journey and controls, content system, shared rendering foundation, and five independent chapter scenes.
 - Current full Chinese handover: `docs/HANDOVER_2026-07-29.md` (updated 2026-07-31).
 
+## Latest Session (2026-08-03) — M8 v3.5 polish, NOT yet published
+
+Changes made on branch `m8-v3-dev` (worktree clean before this session, now dirty with these 4 files):
+
+1. `engine/renderers/darkMatter/SharpSpiralGalaxy.js` — center vortex:
+   - Fixed rotation direction: GLSL `mat2` is column-major, old `mat2(cs,-sn,sn,cs)` was actually **clockwise**, opposite to the (counterclockwise) spiral arms. Now `mat2(cs,sn,-sn,cs)` = CCW, matching the arms.
+   - Speed +~25%: `0.013 + 0.036/(1+0.32r)` → `0.0165 + 0.045/(1+0.32r)`.
+   - Core particle share 18% → 24%, point size cap 12 → 16, bigger/brighter core stars, new `aCore` attribute with hot blaze glow.
+   - New center vortex glow sprite + hot core sprite (gated by quality `optionalEffects`), pulsing with intensity.
+2. `engine/renderers/darkMatter/CrystalMemoryNode.js` + `CrystalMemoryNodeShaders.js` — crystals upgraded from line-outline look to volumetric 3D:
+   - Geometry: octahedron detail 3 on high (was 2).
+   - Fragment shader rewritten: facet shading with dynamic light, Blinn glint, fresnel spectral dispersion, internal volumetric glow (depth fade + rotating caustics), removed all thin-line/path/wire outline rendering.
+   - Energy shell: hard wires → soft flowing bands.
+   - New per-crystal orbiting micro-shards (InstancedMesh x10, high quality only) + additive glow sprite (non-low).
+   - `drawCalls` exposed per node.
+3. `engine/renderers/DarkMatterRenderer.js` — drawCallExpectation now sums real per-node draw calls.
+
+Status:
+- `npm test`: 93/93 passed. `npm run build`: passed. `node --check` on all changed files: passed.
+- Headless Edge screenshot verified: scene renders, 4 visible crystals at expected positions with correct colors, warm galaxy core present.
+- NOT deployed — user acceptance pending, then `npx gh-pages -d dist -b gh-pages -m "deploy: ..."`.
+- Note: these 4 files were previously minified single-line (from publish commit); they are now prettier-formatted readable code. Diff is large but content-equivalent except the listed changes.
+
+Next steps (suggested order):
+1. User visual acceptance (desktop + mobile) → deploy to `gh-pages`.
+2. Real photos replacing M8 placeholder SVGs.
+3. M2 narrative UI Phase 1.
+4. M9/M10/M11/M12 chapter planning.
+
 ## Commands
 
 ```powershell
@@ -85,3 +114,4 @@ npx gh-pages -d dist -b gh-pages -m "deploy: message"
 - Keep the accretion flow in `GalaxyParticles`; standalone rings look disconnected.
 - Preserve world-fixed deep-space objects; do not attach them to the camera.
 - Screenshot files in the repo root are untracked and should not be committed unintentionally.
+- M8 v3.5 polish (see above) is uncommitted work on `m8-v3-dev`; commit after user acceptance.

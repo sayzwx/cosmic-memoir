@@ -250,7 +250,84 @@
         "secondaryImages": [],
         "ambientAudio": null,
         "spatialAudio": null,
-        "videoLoop": null
+        "videoLoop": null,
+        "spectralMemories": [
+          {
+            "id": "rs-primal-flame",
+            "title": "原初蓝焰",
+            "axisT": 0.05,
+            "zRedshift": 8.0,
+            "ageLabel": "宇宙 10 亿岁",
+            "crystalShape": "tetrahedron",
+            "eraTexture": "primalPlasma",
+            "energyColor": "#7ec8ff",
+            "prologue": "z = 8.2，这里的光走了 130 亿年才抵达视网膜。你叫它童年。",
+            "body": "列车启动的那一刻，站台上的人开始后退。光被拉长，红色爬上了所有远去的事物——就像宇宙膨胀把星系的光推向红端。",
+            "caption": "远去的背影",
+            "alt": "被蓝色等离子体包裹的原初火焰，对应童年与离别的记忆",
+            "src": null
+          },
+          {
+            "id": "rs-golden-era",
+            "title": "金黄纪元",
+            "axisT": 0.3,
+            "zRedshift": 2.0,
+            "ageLabel": "宇宙 30 亿岁",
+            "crystalShape": "hexahedron",
+            "eraTexture": "galaxyFormation",
+            "energyColor": "#f2c14e",
+            "prologue": "星系正在诞生。第一代恒星把氢点燃成金黄色的沙暴。",
+            "body": "星环从切片平面剥离并环绕晶体旋转——那是结构成形的年代，秩序从混沌中结晶。",
+            "caption": "星系形成的年代",
+            "alt": "被金黄色星环环绕的六面体晶体，代表星系形成的中期宇宙",
+            "src": null
+          },
+          {
+            "id": "rs-now-anchor",
+            "title": "现在之锚",
+            "axisT": 0.5,
+            "zRedshift": 0.0,
+            "ageLabel": "现在",
+            "crystalShape": "octagram",
+            "eraTexture": "localGroup",
+            "energyColor": "#ff9a5c",
+            "prologue": "z ≈ 0。这是本地星系群，清晰、吵闹、无法逃避——我们叫它日常。",
+            "body": "末班车的灯光在隧道里拉成一条红线。距离不只是空间——它是光本身被时间拉伸后的颜色。",
+            "caption": "末班列车",
+            "alt": "八芒星形晶体，中心悬浮当下时刻的照片，象征确定性的现在",
+            "src": null
+          },
+          {
+            "id": "rs-counterflow",
+            "title": "逆流捕获",
+            "axisT": null,
+            "zRedshift": null,
+            "ageLabel": "任意时刻",
+            "crystalShape": "doubleHelix",
+            "eraTexture": "counterflow",
+            "energyColor": "#5ce1ff",
+            "prologue": "本动速度战胜了哈勃流。它不想被膨胀带走。",
+            "body": "两颗逆流星体的轨迹在膨胀洪流中交汇，缠绕、收紧，凝结为一枚双螺旋晶体。",
+            "caption": "逆流而行的星",
+            "alt": "一蓝一红两根螺旋线缠绕成的双螺旋晶体，由捕获本动星体生成",
+            "src": null
+          },
+          {
+            "id": "rs-terminal-red",
+            "title": "终末红移",
+            "axisT": 0.95,
+            "zRedshift": -1.5,
+            "ageLabel": "宇宙 1000 亿岁后",
+            "crystalShape": "dodecahedronFrag",
+            "eraTexture": "heatDeath",
+            "energyColor": "#b03a3a",
+            "prologue": "热寂将至。最后的星系被拉成暗红的丝线，光的温度降到冰点以下。",
+            "body": "红移不是消失，是变得温柔。再过几个哈勃时间，它就只剩红外余温了。",
+            "caption": "燃烧殆尽的情书",
+            "alt": "裂纹中渗出深红光芒的破碎十二面体，代表热寂的未来宇宙",
+            "src": null
+          }
+        ]
       },
       "physicsParams": {
         "redshift": {
@@ -295,7 +372,84 @@
         "secondaryImages": [],
         "ambientAudio": null,
         "spatialAudio": null,
-        "videoLoop": null
+        "videoLoop": null,
+        "spectralMemories": [
+          {
+            "id": "rs-primal-flame",
+            "title": "原初蓝焰",
+            "axisT": 0.05,
+            "zRedshift": 8.0,
+            "ageLabel": "宇宙 10 亿岁",
+            "crystalShape": "tetrahedron",
+            "eraTexture": "primalPlasma",
+            "energyColor": "#7ec8ff",
+            "prologue": "z = 8.2，这里的光走了 130 亿年才抵达视网膜。你叫它童年。",
+            "body": "列车启动的那一刻，站台上的人开始后退。光被拉长，红色爬上了所有远去的事物——就像宇宙膨胀把星系的光推向红端。",
+            "caption": "远去的背影",
+            "alt": "被蓝色等离子体包裹的原初火焰，对应童年与离别的记忆",
+            "src": null
+          },
+          {
+            "id": "rs-golden-era",
+            "title": "金黄纪元",
+            "axisT": 0.3,
+            "zRedshift": 2.0,
+            "ageLabel": "宇宙 30 亿岁",
+            "crystalShape": "hexahedron",
+            "eraTexture": "galaxyFormation",
+            "energyColor": "#f2c14e",
+            "prologue": "星系正在诞生。第一代恒星把氢点燃成金黄色的沙暴。",
+            "body": "星环从切片平面剥离并环绕晶体旋转——那是结构成形的年代，秩序从混沌中结晶。",
+            "caption": "星系形成的年代",
+            "alt": "被金黄色星环环绕的六面体晶体，代表星系形成的中期宇宙",
+            "src": null
+          },
+          {
+            "id": "rs-now-anchor",
+            "title": "现在之锚",
+            "axisT": 0.5,
+            "zRedshift": 0.0,
+            "ageLabel": "现在",
+            "crystalShape": "octagram",
+            "eraTexture": "localGroup",
+            "energyColor": "#ff9a5c",
+            "prologue": "z ≈ 0。这是本地星系群，清晰、吵闹、无法逃避——我们叫它日常。",
+            "body": "末班车的灯光在隧道里拉成一条红线。距离不只是空间——它是光本身被时间拉伸后的颜色。",
+            "caption": "末班列车",
+            "alt": "八芒星形晶体，中心悬浮当下时刻的照片，象征确定性的现在",
+            "src": null
+          },
+          {
+            "id": "rs-counterflow",
+            "title": "逆流捕获",
+            "axisT": null,
+            "zRedshift": null,
+            "ageLabel": "任意时刻",
+            "crystalShape": "doubleHelix",
+            "eraTexture": "counterflow",
+            "energyColor": "#5ce1ff",
+            "prologue": "本动速度战胜了哈勃流。它不想被膨胀带走。",
+            "body": "两颗逆流星体的轨迹在膨胀洪流中交汇，缠绕、收紧，凝结为一枚双螺旋晶体。",
+            "caption": "逆流而行的星",
+            "alt": "一蓝一红两根螺旋线缠绕成的双螺旋晶体，由捕获本动星体生成",
+            "src": null
+          },
+          {
+            "id": "rs-terminal-red",
+            "title": "终末红移",
+            "axisT": 0.95,
+            "zRedshift": -1.5,
+            "ageLabel": "宇宙 1000 亿岁后",
+            "crystalShape": "dodecahedronFrag",
+            "eraTexture": "heatDeath",
+            "energyColor": "#b03a3a",
+            "prologue": "热寂将至。最后的星系被拉成暗红的丝线，光的温度降到冰点以下。",
+            "body": "红移不是消失，是变得温柔。再过几个哈勃时间，它就只剩红外余温了。",
+            "caption": "燃烧殆尽的情书",
+            "alt": "裂纹中渗出深红光芒的破碎十二面体，代表热寂的未来宇宙",
+            "src": null
+          }
+        ]
       },
       "physicsParams": {
         "redshift": {

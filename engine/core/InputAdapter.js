@@ -72,7 +72,8 @@ export class InputAdapter {
     this.emit('scroll', {
       deltaY: e.deltaY,
       deltaX: e.deltaX,
-      ctrlKey: e.ctrlKey
+      ctrlKey: e.ctrlKey,
+      shiftKey: e.shiftKey
     });
   }
 
