@@ -50,6 +50,20 @@ export class CosmicMemoirApp {
     await this.loadChapter(0);
   }
 
+  async goToChapter(chapterIndex, { startAtLast = false, transition = 'collapse' } = {}) {
+    if (this.router.isTransitioning || this._navigationLocked) return null;
+    const memories = await this.data.getMemoriesByChapter(chapterIndex);
+    if (memories.length === 0) return null;
+    await this.data.preloadImages(memories);
+    this.currentChapter = chapterIndex;
+    this.currentMemoryIndex = startAtLast ? memories.length - 1 : 0;
+    this.currentMemories = memories;
+    return this.router.mount(memories[this.currentMemoryIndex], {
+      transition,
+      quality: { ...this.profiler.getSettings(), quality: this.profiler.quality }
+    });
+  }
+
   async loadChapter(chapterIndex) {
     const memories = await this.data.getMemoriesByChapter(chapterIndex);
 

@@ -20,7 +20,6 @@ const m8Status = byId('m8-status');
 const m8Progress = byId('m8-progress');
 const m8Action = byId('m8-anchor-action');
 const m8List = byId('m8-entity-list');
-const m8Return = byId('m8-return-overview');
 const m9 = byId('m9-experience');
 const m9Chapter = byId('m9-chapter');
 const m9Age = byId('m9-age');
@@ -29,8 +28,13 @@ const m9PanelBody = byId('m9-panel-body');
 const m9Status = byId('m9-status');
 const m9RemnantCount = byId('m9-remnant-count');
 const m9Peculiar = byId('m9-peculiar-count');
-const m9Return = byId('m9-return');
 const m9List = byId('m9-remnant-list');
+const chapterDock = byId('chapter-dock');
+const dockPrev = byId('dock-prev');
+const dockNext = byId('dock-next');
+const dockPrevName = byId('dock-prev-name');
+const dockNextName = byId('dock-next-name');
+const dockLabel = byId('dock-label');
 
 let activeMemory = null;
 let focusedEntityId = null;
@@ -255,7 +259,10 @@ function setM9Active(memory) {
   m9?.classList.toggle('is-active', isM9);
   m9?.setAttribute('aria-hidden', String(!isM9));
   if (m9) m9.inert = !isM9;
-  if (isM9) resetM9(memory);
+  if (isM9) {
+    resetM9(memory);
+    activeMemory = memory;
+  }
 }
 
 function setM9SpectrumColor(color) {
@@ -337,6 +344,7 @@ function updateUI(memoryData) {
     });
   }
   updateProgressDots();
+  if (nextBtn) nextBtn.disabled = false;
   setM8Active(memoryData);
   setM9Active(memoryData);
   if (memoryData.celestialType === 'darkMatter') app.router.currentScene?.announceState?.();
@@ -349,6 +357,7 @@ function matchesActiveMemory(detail) {
 
 window.addEventListener('sceneMounted', event => {
   hideLoadingScreen();
+  hideChapterDock();
   updateUI(event.detail?.memoryData);
 });
 
@@ -431,6 +440,7 @@ window.addEventListener('darkMatterMilestone', event => {
     complete: '五段记忆已在同一片时空中显形。'
   };
   setM8Status(detail.status || messages[name] || '暗物质读数发生变化。');
+  if (name === 'complete' && canFinishChapter()) showChapterDock();
 });
 
 window.addEventListener('hiddenMemoryUnlocked', async event => {
@@ -461,21 +471,100 @@ function requestM8ButtonAction() {
 
 m8Action?.addEventListener('click', requestM8ButtonAction);
 
-m8Return?.addEventListener('click', () => {
-  const request = new CustomEvent('spatialMemoryReturnOverview', {
-    cancelable: true,
-    detail: { memoryId: activeMemory?.id || null }
-  });
-  if (window.dispatchEvent(request)) window.location.assign('./index.html');
+function isChapterBoundaryNext() {
+  return app.currentMemoryIndex >= app.currentMemories.length - 1;
+}
+
+function isChapterBoundaryPrev() {
+  return app.currentMemoryIndex <= 0 && app.currentChapter > 0;
+}
+
+function canFinishChapter() {
+  return isChapterBoundaryNext() && !isLastChapter();
+}
+
+function isFirstChapter() {
+  return app.currentChapter <= 0;
+}
+
+function isLastChapter() {
+  return !!(app.currentChapter >= chapterNames.length - 1);
+}
+
+function hideChapterDock() {
+  if (!chapterDock) return;
+  chapterDock.classList.remove('is-open');
+  chapterDock.setAttribute('aria-hidden', 'true');
+  chapterDock.inert = true;
+}
+
+function getChapterName(index) {
+  return chapterNames[index] || '';
+}
+
+async function showChapterDock() {
+  if (!chapterDock || !app || app.router.isTransitioning) return;
+  const current = app.currentChapter;
+  const first = isFirstChapter();
+  const last = isLastChapter();
+  if (dockPrev) {
+    const prevHidden = first;
+    dockPrev.hidden = prevHidden;
+    if (!prevHidden) {
+      const prevName = getChapterName(current - 1) || `第 ${current} 章`;
+      if (dockPrevName) dockPrevName.textContent = prevName;
+    }
+  }
+  if (dockNext) {
+    const nextHidden = last;
+    dockNext.hidden = nextHidden;
+    if (!nextHidden) {
+      const nextName = getChapterName(current + 1) || `第 ${current + 2} 章`;
+      if (dockNextName) dockNextName.textContent = nextName;
+    }
+  }
+  if (dockLabel) {
+    const currentName = getChapterName(current) || '本章';
+    dockLabel.textContent = `${currentName} · 探索完成`;
+  }
+  chapterDock.classList.add('is-open');
+  chapterDock.setAttribute('aria-hidden', 'false');
+  chapterDock.inert = false;
+}
+
+dockPrev?.addEventListener('click', () => {
+  const target = app.currentChapter - 1;
+  hideChapterDock();
+  if (target < 0) return;
+  app.goToChapter(target, { startAtLast: true, transition: 'collapse' });
 });
 
-m9Return?.addEventListener('click', () => {
-  const request = new CustomEvent('spatialMemoryReturnOverview', {
-    cancelable: true,
-    detail: { memoryId: activeMemory?.id || null }
-  });
-  if (window.dispatchEvent(request)) window.location.assign('./index.html');
+dockNext?.addEventListener('click', () => {
+  const target = app.currentChapter + 1;
+  hideChapterDock();
+  app.goToChapter(target, { startAtLast: false, transition: 'wormhole' });
 });
+
+function requestNextMemory() {
+  if (!app || app.router.isTransitioning || app._navigationLocked) return;
+  if (isChapterBoundaryNext()) {
+    if (isLastChapter()) {
+      window.dispatchEvent(new CustomEvent('memoirComplete'));
+    }
+    showChapterDock();
+    return;
+  }
+  app.nextMemory();
+}
+
+function requestPrevMemory() {
+  if (!app || app.router.isTransitioning || app._navigationLocked) return;
+  if (isChapterBoundaryPrev()) {
+    showChapterDock();
+    return;
+  }
+  app.prevMemory();
+}
 
 function consumeM9Telemetry(event) {
   const detail = event.detail || {};
@@ -541,6 +630,7 @@ window.addEventListener('counterflowGenerated', event => {
   if (!activeMemory || (detail.memoryId && detail.memoryId !== activeMemory.id)) return;
   setM9RemnantRevealed(detail.id);
   setM9Status('双螺旋晶体已凝结：捕获两颗本动星体，见证逆流交汇。');
+  if (canFinishChapter()) showChapterDock();
 });
 
 window.addEventListener('redshiftTelemetry', consumeM9Telemetry);
@@ -557,10 +647,15 @@ window.addEventListener('memoirComplete', () => {
   if (nextBtn) nextBtn.disabled = true;
 });
 
-nextBtn?.addEventListener('click', () => app.nextMemory());
-prevBtn?.addEventListener('click', () => app.prevMemory());
+nextBtn?.addEventListener('click', () => requestNextMemory());
+prevBtn?.addEventListener('click', () => requestPrevMemory());
 
 document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && chapterDock?.classList.contains('is-open')) {
+    event.preventDefault();
+    hideChapterDock();
+    return;
+  }
   const target = event.target;
   const isInteractive = target instanceof HTMLElement &&
     (target.matches('button, a, input, textarea, select') || target.isContentEditable);
@@ -584,13 +679,13 @@ document.addEventListener('keydown', event => {
     setM8Status('正在扫描整个暗物质宇宙网…');
   } else if (event.key === ' ') {
     event.preventDefault();
-    app.nextMemory();
+    requestNextMemory();
   } else if (event.key === 'ArrowRight') {
     event.preventDefault();
-    app.nextMemory();
+    requestNextMemory();
   } else if (event.key === 'ArrowLeft') {
     event.preventDefault();
-    app.prevMemory();
+    requestPrevMemory();
   } else if (event.key === 'Escape' && activeMemory) {
     canvas?.focus({ preventScroll: true });
   }

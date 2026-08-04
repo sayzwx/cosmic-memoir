@@ -198,7 +198,6 @@
       <div id="m8-progress" class="m8-spatial__progress" aria-hidden="true"></div>
     </div>
     <button id="m8-anchor-action" class="m8-spatial__hint" type="button" disabled>选择一枚晶体</button>
-    <button id="m8-return-overview" class="m8-spatial__return" type="button"><span class="m8-spatial__hex" aria-hidden="true">⬡</span> 返回记忆总览</button>
     <ol id="m8-entity-list" class="m8-spatial__sr-list" aria-label="五枚空间记忆晶体"></ol>
   </section>
 
@@ -220,9 +219,27 @@
       <div id="m9-remnant-count" class="m9-spatial__remnants" aria-hidden="true"></div>
     </div>
     <p id="m9-peculiar-count" class="m9-spatial__peculiar">本动星体 0 / 8</p>
-    <button id="m9-return" class="m9-spatial__return" type="button"><span class="m9-spatial__hex" aria-hidden="true">◇</span> 返回记忆总览</button>
     <ol id="m9-remnant-list" class="m9-spatial__sr-list" aria-label="五段光谱残影"></ol>
   </section>
+
+  <div id="chapter-dock" class="chapter-dock" aria-hidden="true" inert>
+    <div class="chapter-dock__orbit" aria-hidden="true"></div>
+    <div class="chapter-dock__hull">
+      <button id="dock-prev" class="chapter-dock__nav chapter-dock__nav--prev" type="button" aria-label="回到上一章">
+        <svg class="chapter-dock__wing" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7"/></svg>
+        <span class="chapter-dock__cmd"><small>PREV</small><b id="dock-prev-name">上一章</b></span>
+      </button>
+      <div class="chapter-dock__core">
+        <p class="chapter-dock__label" id="dock-label">本章探索完成</p>
+        <p class="chapter-dock__hint">选择航向，继续旅程</p>
+      </div>
+      <button id="dock-next" class="chapter-dock__nav chapter-dock__nav--next" type="button" aria-label="进入下一章">
+        <span class="chapter-dock__cmd"><small>NEXT</small><b id="dock-next-name">下一章</b></span>
+        <svg class="chapter-dock__wing" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/></svg>
+      </button>
+    </div>
+    <div class="chapter-dock__engine" aria-hidden="true"><i></i><i></i><i></i></div>
+  </div>
 
   <div id="loading-screen">
     <div id="loading-stars"></div>
