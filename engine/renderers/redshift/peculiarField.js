@@ -234,8 +234,7 @@ export function createPeculiarField(options = {}) {
     if (body.state === PECULIAR_STATES.BEAMING || body.state === PECULIAR_STATES.CAPTURED) {
       const point = context?.capturePoint || new THREE.Vector3(0, -30, 240);
       scratchB.copy(point);
-      const ease = 1 - Math.exp(-dt * (body.state === PECULIAR_STATES.BEAMING ? 1.6 : 2.6));
-      target.lerp(scratchB, ease);
+      body.group.position.lerp(scratchB, 1 - Math.exp(-dt * (body.state === PECULIAR_STATES.BEAMING ? 1.8 : 2.6)));
       body.beamProgress = Math.min(1, body.beamProgress + dt * 0.35);
     } else if (body.state === PECULIAR_STATES.CONVERGING) {
       body.convergence = Math.min(1, body.convergence + dt * 0.8);
@@ -250,13 +249,15 @@ export function createPeculiarField(options = {}) {
       body.beamProgress = Math.min(1, body.beamProgress + dt * 0.6);
     }
 
-    if (rewind > 0 && body.history.length > 1) {
-      const historyIndex = Math.floor((1 - rewind) * (body.history.length - 1));
-      const past = body.history[Math.min(historyIndex, body.history.length - 1)];
-      target.lerp(past, rewind * 0.9);
-    }
+    if (body.state !== PECULIAR_STATES.BEAMING && body.state !== PECULIAR_STATES.CAPTURED) {
+      if (rewind > 0 && body.history.length > 1) {
+        const historyIndex = Math.floor((1 - rewind) * (body.history.length - 1));
+        const past = body.history[Math.min(historyIndex, body.history.length - 1)];
+        target.lerp(past, rewind * 0.9);
+      }
 
-    body.group.position.lerp(target, Math.min(1, dt * (reducedMotion ? 1 : 4.2)));
+      body.group.position.lerp(target, Math.min(1, dt * (reducedMotion ? 1 : 4.2)));
+    }
 
     if (body.state === PECULIAR_STATES.LOCKING) {
       body.lockProgress = Math.min(1, body.lockProgress + dt / 0.4);
