@@ -63,6 +63,50 @@ function crystalGeometry(type, size, quality = "high") {
     quality === "high" ? 3 : detail,
   );
 }
+function polygonPoints(sides, width, height, z = 0) {
+  const points = [];
+  for (let i = 0; i <= sides; i++) {
+    const angle = -Math.PI * 0.5 + (i / sides) * Math.PI * 2;
+    points.push(
+      new THREE.Vector3(
+        Math.cos(angle) * width * 0.5,
+        Math.sin(angle) * height * 0.5,
+        z,
+      ),
+    );
+  }
+  return points;
+}
+function ellipsePoints(radiusX, radiusY, segments = 64, z = 0) {
+  const points = [];
+  for (let i = 0; i <= segments; i++) {
+    const angle = (i / segments) * Math.PI * 2;
+    points.push(
+      new THREE.Vector3(
+        Math.cos(angle) * radiusX,
+        Math.sin(angle) * radiusY,
+        z,
+      ),
+    );
+  }
+  return points;
+}
+function polygonPhotoGeometry(sides, width, height) {
+  const shape = new THREE.Shape();
+  const points = polygonPoints(sides, width, height);
+  shape.moveTo(points[0].x, points[0].y);
+  for (let i = 1; i < points.length; i++)
+    shape.lineTo(points[i].x, points[i].y);
+  return new THREE.ShapeGeometry(shape);
+}
+function polygonShape(sides, width, height) {
+  const shape = new THREE.Shape();
+  const points = polygonPoints(sides, width, height);
+  shape.moveTo(points[0].x, points[0].y);
+  for (let i = 1; i < points.length; i++)
+    shape.lineTo(points[i].x, points[i].y);
+  return shape;
+}
 function basicLine(color, opacity = 0.45) {
   return new THREE.MeshBasicMaterial({
     color,
@@ -108,12 +152,30 @@ export class CrystalMemoryNode extends MemoryCarrier {
     this.elapsed = 0;
     this.drawCalls = 3;
     this._size = options.size ?? 2.2;
+    this._unfoldDuration = 0.72;
+    this._unfoldDurationDefault = 0.72;
     this.pixelRatio = Math.max(1, options.pixelRatio ?? 1);
     this.unfoldProgress = clamp(options.unfoldProgress);
     this.anchorProgress = clamp(options.anchorProgress);
     this.captureProgress = clamp(
       options.captureProgress ?? (this.visited ? 1 : 0),
     );
+    this.animationProgress = clamp(options.animationProgress);
+    this._unfoldClock = this.animationProgress * 1.2;
+    this.anchorVisual = this.anchorProgress;
+    this._anchorFrom = this.anchorVisual;
+    this._anchorTo = this.anchorVisual;
+    this._anchorClock = this.anchorVisual > 0 ? 0.9 : 0;
+    this._anchorDuration = 0.9;
+    this.unfoldVisual = this.unfoldProgress;
+    this._unfoldFrom = this.unfoldVisual;
+    this._unfoldTo = this.unfoldVisual;
+    this._absorptionProgress = 0;
+    this._photoRevealProgress = 0;
+    this._interactionOpacity = 1;
+    this._interactionPaused = false;
+    this._idlePulse = 0.3;
+    this._baseEnergy = 0.2;
     this.focusIntensity = 0;
     this._ownsTexture = !options.texture;
     this.texture = options.texture ?? fallbackTexture();
@@ -158,6 +220,7 @@ export class CrystalMemoryNode extends MemoryCarrier {
           (this.crystalType === CRYSTAL_TYPES.FINAL_SINGULARITY ? 1 : 0.84),
       },
     };
+    this.baseCrystalOpacity = this.crystalUniforms.uOpacity.value;
     const crystalMaterial = new THREE.ShaderMaterial({
       uniforms: this.crystalUniforms,
       vertexShader: CRYSTAL_VERTEX,
@@ -201,6 +264,10 @@ export class CrystalMemoryNode extends MemoryCarrier {
     if (this.crystalType === CRYSTAL_TYPES.PLANET_ANCHOR)
       this._buildPlanetRim(size, hot);
     const imageSize = options.imageSize ?? this.data.imageSize ?? [4.2, 2.8];
+    const frameColor =
+      this.crystalType === CRYSTAL_TYPES.FINAL_SINGULARITY
+        ? new THREE.Color(0x90a3c7)
+        : new THREE.Color(options.hotColor ?? 0x82eaff);
     this.photoUniforms = {
       uMap: { value: this.texture },
       uUnfold: { value: this.unfoldProgress },
@@ -208,10 +275,17 @@ export class CrystalMemoryNode extends MemoryCarrier {
       uAnchor: { value: this.anchorProgress },
       uOpacity: { value: options.photoOpacity ?? 1 },
       uFocus: { value: 0 },
+      uFrameColor: { value: frameColor },
       uPixelRatio: { value: this.pixelRatio },
     };
+    const photoGeometry =
+      this.crystalType === CRYSTAL_TYPES.CORE_PRISM
+        ? polygonPhotoGeometry(6, imageSize[0], imageSize[1])
+        : this.crystalType === CRYSTAL_TYPES.FINAL_SINGULARITY
+          ? polygonPhotoGeometry(5, imageSize[0], imageSize[1])
+          : new THREE.PlaneGeometry(imageSize[0], imageSize[1], 1, 1);
     this.photo = new THREE.Mesh(
-      new THREE.PlaneGeometry(imageSize[0], imageSize[1], 1, 1),
+      photoGeometry,
       new THREE.ShaderMaterial({
         uniforms: this.photoUniforms,
         vertexShader: PHOTO_VERTEX,
@@ -224,7 +298,9 @@ export class CrystalMemoryNode extends MemoryCarrier {
     );
     this.photo.renderOrder = 8;
     this.photoGroup.position.set(0, 0, size * 0.7);
+    this.photoGroup.scale.setScalar(0.12);
     this.photoGroup.add(this.photo);
+    this._buildUnfoldDetail(size, hot, imageSize);
     this._buildShards();
     this.hitProxy = new THREE.Mesh(
       new THREE.SphereGeometry(options.hitRadius ?? size * 1.45, 8, 6),
@@ -234,6 +310,211 @@ export class CrystalMemoryNode extends MemoryCarrier {
     this.hitProxy.userData.crystalType = this.crystalType;
     this.add(this.hitProxy);
     this.hitTargets.push(this.hitProxy, this.crystal);
+  }
+  _buildUnfoldDetail(size, hot, imageSize) {
+    const frameHot =
+      this.crystalType === CRYSTAL_TYPES.FINAL_SINGULARITY
+        ? new THREE.Color(0x90a3c7)
+        : hot;
+    const lineMaterial = basicLine(frameHot, 0.72);
+    this.photoFrame = new THREE.Group();
+    this.photoFrame.position.z = size * 0.06;
+    this.photoGroup.add(this.photoFrame);
+    if (this.crystalType === CRYSTAL_TYPES.CORE_PRISM) {
+      const points = [];
+      for (let i = 0; i <= 6; i++) {
+        const angle = Math.PI / 6 + (i / 6) * Math.PI * 2;
+        points.push(new THREE.Vector3(
+          Math.cos(angle) * imageSize[0] * 0.58,
+          Math.sin(angle) * imageSize[1] * 0.78,
+          0,
+        ));
+      }
+      this.hexScreen = new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints(points),
+        lineMaterial,
+      );
+      this.hexScreen.position.z = size * 0.03;
+      this.hexPanel = new THREE.Mesh(
+        new THREE.ShapeGeometry(
+          polygonShape(6, imageSize[0] * 0.98, imageSize[1] * 0.98),
+        ),
+        new THREE.MeshBasicMaterial({
+          color: hot,
+          transparent: true,
+          opacity: 0.1,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+          blending: THREE.AdditiveBlending,
+        }),
+      );
+      this.hexPanel.position.z = -size * 0.01;
+      this.photoGroup.add(this.hexPanel);
+      this.photoFrame.add(this.hexScreen);
+      this.photoFrame.add(
+        new THREE.Line(
+          new THREE.BufferGeometry().setFromPoints(
+            polygonPoints(6, imageSize[0] * 1.08, imageSize[1] * 1.08, size * 0.05),
+          ),
+          basicLine(frameHot, 0.34),
+        ),
+      );
+    } else if (this.crystalType === CRYSTAL_TYPES.TWIN_LENS) {
+      const lensFrame = new THREE.Group();
+      lensFrame.add(
+        new THREE.Line(
+          new THREE.BufferGeometry().setFromPoints(
+            ellipsePoints(imageSize[0] * 0.56, imageSize[1] * 0.62, 64, size * 0.05),
+          ),
+          basicLine(frameHot, 0.62),
+        ),
+        new THREE.Line(
+          new THREE.BufferGeometry().setFromPoints(
+            ellipsePoints(imageSize[0] * 0.47, imageSize[1] * 0.54, 64, size * 0.06),
+          ),
+          basicLine(frameHot, 0.28),
+        ),
+      );
+      const bridge = new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints([
+          new THREE.Vector3(-imageSize[0] * 0.18, 0, size * 0.06),
+          new THREE.Vector3(imageSize[0] * 0.18, 0, size * 0.06),
+        ]),
+        basicLine(frameHot, 0.76),
+      );
+      lensFrame.add(bridge);
+      this.photoFrame.add(lensFrame);
+      this.twinLensFrame = lensFrame;
+    } else if (this.crystalType === CRYSTAL_TYPES.DARK_WEB_PRISON) {
+      const halfWidth = imageSize[0] * 0.58;
+      const halfHeight = imageSize[1] * 0.58;
+      const webPoints = [
+        new THREE.Vector3(-halfWidth, -halfHeight, size * 0.05),
+        new THREE.Vector3(-halfWidth * 0.42, -halfHeight, size * 0.05),
+        new THREE.Vector3(-halfWidth * 0.18, -halfHeight, size * 0.05),
+        new THREE.Vector3(halfWidth * 0.22, -halfHeight, size * 0.05),
+        new THREE.Vector3(halfWidth, -halfHeight, size * 0.05),
+        new THREE.Vector3(halfWidth, -halfHeight * 0.35, size * 0.05),
+        new THREE.Vector3(halfWidth, halfHeight * 0.12, size * 0.05),
+        new THREE.Vector3(halfWidth, halfHeight, size * 0.05),
+        new THREE.Vector3(halfWidth * 0.36, halfHeight, size * 0.05),
+        new THREE.Vector3(-halfWidth * 0.1, halfHeight, size * 0.05),
+        new THREE.Vector3(-halfWidth, halfHeight, size * 0.05),
+        new THREE.Vector3(-halfWidth, halfHeight * 0.32, size * 0.05),
+        new THREE.Vector3(-halfWidth, -halfHeight * 0.08, size * 0.05),
+        new THREE.Vector3(-halfWidth, -halfHeight, size * 0.05),
+      ];
+      const webFrame = new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints(webPoints),
+        basicLine(frameHot, 0.68),
+      );
+      const webLinks = new THREE.LineSegments(
+        new THREE.BufferGeometry().setFromPoints([
+          new THREE.Vector3(-halfWidth, -halfHeight, size * 0.06),
+          new THREE.Vector3(halfWidth * 0.18, halfHeight, size * 0.06),
+          new THREE.Vector3(halfWidth, -halfHeight * 0.35, size * 0.06),
+          new THREE.Vector3(-halfWidth * 0.1, halfHeight, size * 0.06),
+          new THREE.Vector3(-halfWidth, halfHeight * 0.32, size * 0.06),
+          new THREE.Vector3(halfWidth, halfHeight * 0.12, size * 0.06),
+        ]),
+        basicLine(frameHot, 0.32),
+      );
+      this.photoFrame.add(webFrame, webLinks);
+      this.webFrame = webFrame;
+    } else if (this.crystalType === CRYSTAL_TYPES.PLANET_ANCHOR) {
+      const orbitFrame = new THREE.Group();
+      const orbitA = new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints(
+          ellipsePoints(imageSize[0] * 0.62, imageSize[1] * 0.42, 72, size * 0.05),
+        ),
+        basicLine(frameHot, 0.68),
+      );
+      orbitA.rotation.z = -0.18;
+      const orbitB = new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints(
+          ellipsePoints(imageSize[0] * 0.62, imageSize[1] * 0.42, 72, size * 0.06),
+        ),
+        basicLine(frameHot, 0.3),
+      );
+      orbitB.rotation.z = Math.PI * 0.5 + 0.18;
+      const anchorLine = new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints([
+          new THREE.Vector3(0, -imageSize[1] * 0.62, size * 0.07),
+          new THREE.Vector3(0, imageSize[1] * 0.62, size * 0.07),
+        ]),
+        basicLine(frameHot, 0.46),
+      );
+      orbitFrame.add(orbitA, orbitB, anchorLine);
+      this.photoFrame.add(orbitFrame);
+      this.anchorPhotoFrame = orbitFrame;
+      this.anchorBeam = new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints([
+          new THREE.Vector3(0, -size * 0.5, 0),
+          new THREE.Vector3(0, -size * 2.9, -size * 0.8),
+        ]),
+        lineMaterial,
+      );
+      this.shellGroup.add(this.anchorBeam);
+      this.anchorThreads = new THREE.LineSegments(
+        new THREE.BufferGeometry().setFromPoints([
+          new THREE.Vector3(0, -size * 0.48, 0),
+          new THREE.Vector3(-size * 1.7, -size * 2.35, -size * 0.75),
+          new THREE.Vector3(0, -size * 0.48, 0),
+          new THREE.Vector3(size * 1.55, -size * 2.62, -size * 0.9),
+          new THREE.Vector3(0, -size * 0.48, 0),
+          new THREE.Vector3(size * 0.25, -size * 3.05, -size * 0.78),
+        ]),
+         basicLine(frameHot, 0.36),
+      );
+      this.shellGroup.add(this.anchorThreads);
+      this.anchorMonument = new THREE.Mesh(
+        new THREE.BoxGeometry(size * 0.12, size * 0.9, size * 0.08),
+        new THREE.MeshBasicMaterial({
+          color: hot,
+          transparent: true,
+          opacity: 0.8,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+        }),
+      );
+      this.anchorMonument.position.set(0, -size * 2.92, -size * 0.8);
+      this.shellGroup.add(this.anchorMonument);
+    } else if (this.crystalType === CRYSTAL_TYPES.FINAL_SINGULARITY) {
+      this.innerSpace = new THREE.Mesh(
+        new THREE.DodecahedronGeometry(size * 0.72, 0),
+        new THREE.MeshBasicMaterial({
+          color: hot,
+          wireframe: true,
+          transparent: true,
+          opacity: 0.2,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+        }),
+      );
+      this.innerSpace.scale.setScalar(0.01);
+      this.photoGroup.add(this.innerSpace);
+      this.pentagonFrame = new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints(
+          polygonPoints(5, imageSize[0] * 1.08, imageSize[1] * 1.08),
+        ),
+          basicLine(frameHot, 0.72),
+      );
+      this.pentagonFrame.position.z = size * 0.04;
+      this.photoFrame.add(this.pentagonFrame);
+    }
+    this.unfoldDetails = [
+      this.photoFrame,
+      this.hexScreen,
+      this.hexPanel,
+      this.anchorBeam,
+      this.anchorThreads,
+      this.anchorMonument,
+      this.innerSpace,
+      this.pentagonFrame,
+    ].filter(Boolean);
+    this.unfoldDetails.forEach((detail) => {
+      detail.visible = false;
+    });
   }
   _buildTwin(size, hot) {
     this.crystal.position.x = -size * 0.58;
@@ -256,6 +537,26 @@ export class CrystalMemoryNode extends MemoryCarrier {
     this.optionalDetails.push(this.twinOrbit);
   }
   _buildPlanetRim(size, hot) {
+    this.planetSurface = new THREE.Mesh(
+      new THREE.SphereGeometry(
+        size * 2.18,
+        32,
+        16,
+        0,
+        Math.PI * 2,
+        0,
+        Math.PI * 0.56,
+      ),
+      new THREE.MeshBasicMaterial({
+        color: 0x071426,
+        transparent: true,
+        opacity: 0.42,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      }),
+    );
+    this.planetSurface.position.set(0, -size * 2.35, -size * 0.8);
+    this.shellGroup.add(this.planetSurface);
     this.planetLimb = new THREE.Mesh(
       new THREE.RingGeometry(size * 2.18, size * 2.205, 96, 1, 0, Math.PI),
       basicLine(hot, 0.68),
@@ -331,6 +632,14 @@ export class CrystalMemoryNode extends MemoryCarrier {
     if (this.twinOrbit?.visible) calls += 1;
     if (this.planetLimb) calls += 1;
     if (this.planetHalo?.visible) calls += 1;
+    if (this.planetSurface?.visible) calls += 1;
+    if (this.hexScreen?.visible) calls += 1;
+    if (this.hexPanel?.visible) calls += 1;
+    if (this.anchorBeam?.visible) calls += 1;
+    if (this.anchorThreads?.visible) calls += 1;
+    if (this.anchorMonument?.visible) calls += 1;
+    if (this.innerSpace?.visible) calls += 1;
+    if (this.pentagonFrame?.visible) calls += 1;
     this.drawCalls = calls;
   }
   async _load(url, options) {
@@ -400,6 +709,7 @@ export class CrystalMemoryNode extends MemoryCarrier {
       detail.visible = nonLow;
     });
     if (this.shards) this.shards.visible = detailed;
+    this.detailQualityVisible = nonLow;
     if (this.crystalUniforms)
       this.crystalUniforms.uDetail.value = quality === "low" ? 0 : 1;
     if (this.energyUniforms)
@@ -415,17 +725,104 @@ export class CrystalMemoryNode extends MemoryCarrier {
   }
   setUnfoldProgress(value = 0) {
     this.unfoldProgress = clamp(value);
+    this._unfoldFrom = this.unfoldVisual;
+    this._unfoldTo = this.unfoldProgress;
+    this._unfoldClock = 0;
+    this._sync();
+    return this;
+  }
+  setInteractionFocus(active = true) {
+    this._interactionOpacity = active ? 1 : 0.2;
+    this._interactionPaused = !active;
+    this.visuals?.traverse((child) => {
+      const material = child.material;
+      if (!material) return;
+      if (material.uniforms?.uOpacity) {
+        material.userData.baseUOpacity ??= material.uniforms.uOpacity.value;
+        material.uniforms.uOpacity.value = material.userData.baseUOpacity * this._interactionOpacity;
+      } else if (material.opacity !== undefined) {
+        material.userData.baseOpacity ??= material.opacity;
+        material.opacity = material.userData.baseOpacity * this._interactionOpacity;
+      }
+    });
+    this._sync();
+    return this;
+  }
+  _applyInteractionOpacity() {
+    const factor = this._interactionOpacity;
+    this.visuals?.traverse((child) => {
+      const material = child.material;
+      if (!material) return;
+      if (material.uniforms?.uOpacity) {
+        material.userData.baseUOpacity ??= material.uniforms.uOpacity.value;
+        material.uniforms.uOpacity.value =
+          material.userData.baseUOpacity * factor;
+      } else if (material.opacity !== undefined) {
+        material.userData.baseOpacity ??= material.opacity;
+        material.opacity = material.userData.baseOpacity * factor;
+      }
+    });
+  }
+  replayUnfold() {
+    this._absorptionProgress = 0;
+    this._unfoldDuration = this._unfoldDurationDefault;
+    this.unfoldVisual = 0;
+    this.animationProgress = 0;
+    this._photoRevealProgress = 0;
+    this._unfoldFrom = 0;
+    this._unfoldTo = 1;
+    this.unfoldProgress = 1;
+    this._unfoldClock = 0;
+    this._sync();
+    return this;
+  }
+  completeUnfold() {
+    this._unfoldFrom = 1;
+    this._unfoldTo = 1;
+    this._unfoldClock = this._unfoldDuration;
+    this.unfoldVisual = 1;
+    this.unfoldProgress = 1;
+    this._photoRevealProgress = 1;
+    this._absorptionProgress = 1;
+    this._sync();
+    return this;
+  }
+  completeRetract() {
+    this._unfoldFrom = 0;
+    this._unfoldTo = 0;
+    this._unfoldClock = this._unfoldDuration;
+    this.unfoldVisual = 0;
+    this.unfoldProgress = 0;
+    this._photoRevealProgress = 0;
+    this._absorptionProgress = 0;
     this._sync();
     return this;
   }
   unfold(value = 1) {
-    return this.setUnfoldProgress(value);
+    this._unfoldDuration = this._unfoldDurationDefault;
+    this._unfoldFrom = this.unfoldVisual;
+    this._unfoldTo = clamp(value);
+    this.unfoldProgress = this._unfoldTo;
+    this._unfoldClock = 0;
+    this._sync();
+    return this;
   }
-  retract(value = 0) {
-    return this.setUnfoldProgress(value);
+  retract(value = 0, duration = this._unfoldDurationDefault) {
+    this._absorptionProgress = 0;
+    this._photoRevealProgress = this.unfoldVisual;
+    this._unfoldDuration = Math.max(0.001, Number(duration) || this._unfoldDurationDefault);
+    this._unfoldFrom = this.unfoldVisual;
+    this._unfoldTo = clamp(value);
+    this.unfoldProgress = this._unfoldTo;
+    this._unfoldClock = 0;
+    this._sync();
+    return this;
   }
   setAnchorProgress(value = 0) {
     this.anchorProgress = clamp(value);
+    this._anchorFrom = this.anchorVisual;
+    this._anchorTo = this.anchorProgress;
+    this._anchorClock = 0;
     this._sync();
     return this;
   }
@@ -451,18 +848,46 @@ export class CrystalMemoryNode extends MemoryCarrier {
   }
   _sync() {
     if (!this.crystalUniforms) return;
-    const energy =
-      0.18 + this.discoveryProgress * 0.72 + this.focusIntensity * 0.55;
+    const energy = this.focusIntensity > 0
+      ? 0.18 + this.discoveryProgress * 0.72 + this.focusIntensity * 0.55
+      : 0.18 + this._idlePulse * 0.72;
     this.crystalUniforms.uEnergy.value = energy;
     this.crystalUniforms.uFocus.value = this.focusIntensity;
     this.crystalUniforms.uCapture.value = smooth(this.captureProgress);
     this.energyUniforms.uEnergy.value = energy;
     this.energyUniforms.uFocus.value = this.focusIntensity;
-    this.photoUniforms.uUnfold.value = smooth(this.unfoldProgress);
+    const photoProgress =
+      this.crystalType === CRYSTAL_TYPES.FINAL_SINGULARITY
+        ? this._absorptionProgress
+        : this._photoRevealProgress;
+    this.photoUniforms.uUnfold.value = smooth(photoProgress);
     this.photoUniforms.uCapture.value = smooth(this.captureProgress);
-    this.photoUniforms.uAnchor.value = smooth(this.anchorProgress);
+    this.photoUniforms.uAnchor.value = smooth(this.anchorVisual);
     this.photoUniforms.uFocus.value = this.focusIntensity;
-    this.photo.visible = this.unfoldProgress > 0.001;
+    this.photo.visible = photoProgress > 0.001;
+    const reveal = smooth(this.unfoldVisual);
+    const anchorReveal = smooth(this.anchorVisual);
+    const detailReveal =
+      this.crystalType === CRYSTAL_TYPES.FINAL_SINGULARITY
+        ? smooth(this._absorptionProgress)
+        : reveal;
+    if (this.unfoldDetails) {
+      for (const detail of this.unfoldDetails) {
+        const visibility =
+          detail === this.anchorMonument ? anchorReveal : detailReveal;
+        detail.visible =
+          Boolean(this.detailQualityVisible) && visibility > 0.001;
+      }
+    }
+    if (this.hexScreen) this.hexScreen.scale.setScalar(0.08 + reveal * 0.92);
+    if (this.hexPanel) this.hexPanel.scale.setScalar(0.08 + reveal * 0.92);
+    if (this.anchorBeam) {
+      this.anchorBeam.scale.y = Math.max(0.01, reveal);
+      this.anchorThreads.scale.setScalar(Math.max(0.01, reveal));
+      this.anchorMonument.scale.y = Math.max(0.01, anchorReveal);
+    }
+    if (this.innerSpace)
+      this.innerSpace.scale.setScalar(Math.max(0.01, detailReveal));
   }
   _updateBillboard(camera, dt) {
     if (camera && this.parent) {
@@ -496,19 +921,59 @@ export class CrystalMemoryNode extends MemoryCarrier {
   }
   update(delta = 0, context = {}) {
     if (this.disposed) return;
+    if (this._interactionPaused) return;
     const dt = Math.min(Math.max(Number(delta) || 0, 0), 0.1);
     this.elapsed = Number.isFinite(context.elapsed)
       ? context.elapsed
       : this.elapsed + dt;
+    this._idlePulse =
+      0.3 +
+      0.7 *
+        (0.5 + 0.5 * Math.sin((this.elapsed * Math.PI * 2) / 3 - Math.PI / 2));
+    this._unfoldClock = Math.min(
+      this._unfoldDuration,
+      this._unfoldClock + (this.reducedMotion ? this._unfoldDuration : dt),
+    );
+    const unfoldT = this.reducedMotion
+      ? 1
+      : smooth(this._unfoldClock / this._unfoldDuration);
+    this.unfoldVisual = THREE.MathUtils.lerp(
+      this._unfoldFrom,
+      this._unfoldTo,
+      unfoldT,
+    );
+    this._photoRevealProgress = THREE.MathUtils.smoothstep(
+      THREE.MathUtils.clamp((this.unfoldVisual - 0.5) * 2, 0, 1),
+      0,
+      1,
+    );
+    this.animationProgress = this.unfoldVisual;
+    this._anchorClock = Math.min(
+      this._anchorDuration,
+      this._anchorClock + (this.reducedMotion ? this._anchorDuration : dt),
+    );
+    const anchorT = this.reducedMotion
+      ? 1
+      : smooth(this._anchorClock / this._anchorDuration);
+    this.anchorVisual = THREE.MathUtils.lerp(
+      this._anchorFrom,
+      this._anchorTo,
+      anchorT,
+    );
+    this._sync();
     this.crystalUniforms.uTime.value = this.elapsed;
     this.energyUniforms.uTime.value = this.elapsed;
+    const reveal = smooth(this.unfoldVisual);
+    const opening = 0.12 + reveal * 0.88;
+    this.photoGroup.scale.setScalar(opening);
     if (!this.reducedMotion) {
       this.shellGroup.rotation.y += dt * (0.12 + this.focusIntensity * 0.16);
       if (this.twin) {
         const orbit = this.elapsed * 0.42;
+        const separation = 0.18 + reveal * 0.82;
         this.crystal.position.set(
-          Math.cos(orbit) * this._size * 0.58,
-          Math.sin(orbit) * this._size * 0.24,
+          Math.cos(orbit) * this._size * 0.58 * separation,
+          Math.sin(orbit) * this._size * 0.24 * separation,
           0,
         );
         this.twin.position.set(
@@ -517,10 +982,61 @@ export class CrystalMemoryNode extends MemoryCarrier {
           0,
         );
         this.lensingRing.rotation.z = -orbit * 0.3;
+        this.lensingRing.scale.setScalar(0.22 + reveal * 0.78);
+        this.twinOrbit.scale.set(1, 0.2 + reveal * 0.8, 1);
       }
       this.visuals.position.y =
         Math.sin(this.elapsed * 0.785398163) * 0.03 * (1 - this.anchorProgress);
     }
+    if (this.twin) {
+      this.lensingRing.material.opacity = 0.06 + reveal * 0.42;
+      this.twinOrbit.material.opacity = 0.04 + reveal * 0.24;
+      const tetrahedronScale = 1 - reveal * 0.1;
+      this.crystal.scale.setScalar(tetrahedronScale);
+      this.twin.scale.setScalar(tetrahedronScale);
+    }
+    if (this.crystalType === CRYSTAL_TYPES.CORE_PRISM) {
+      this.crystal.scale.setScalar(1 - reveal * 0.14);
+      this.hexScreen?.material &&
+        (this.hexScreen.material.opacity = 0.08 + reveal * 0.64);
+      this.hexPanel?.material &&
+        (this.hexPanel.material.opacity = 0.02 + reveal * 0.16);
+    } else if (this.crystalType === CRYSTAL_TYPES.DARK_WEB_PRISON) {
+      this.crystal.scale.setScalar(1 - reveal * 0.28);
+      this.energySurface.scale.setScalar(1 + reveal * 0.18);
+    } else if (this.crystalType === CRYSTAL_TYPES.PLANET_ANCHOR) {
+      const anchorReveal = smooth(this.anchorVisual);
+      this.crystal.position.y = -reveal * this._size * 0.34;
+      this.anchorBeam?.material &&
+        (this.anchorBeam.material.opacity = 0.08 + reveal * 0.64);
+      if (this.anchorMonument) {
+        this.anchorMonument.visible =
+          Boolean(this.detailQualityVisible) && anchorReveal > 0.001;
+        this.anchorMonument.material.opacity = 0.06 + anchorReveal * 0.74;
+        this.anchorMonument.rotation.y = this.elapsed * 0.45;
+        this.anchorMonument.position.y =
+          -this._size * 2.92 +
+          Math.sin(this.elapsed * 1.2) * this._size * 0.08 * anchorReveal;
+      }
+    } else if (this.crystalType === CRYSTAL_TYPES.FINAL_SINGULARITY) {
+      const absorption = this._photoRevealProgress;
+      this._absorptionProgress = absorption;
+      this.crystal.scale.setScalar(Math.max(0.08, 1 - absorption * 0.92));
+      this.energySurface.scale.setScalar(Math.max(0.08, 1 - absorption * 0.9));
+      this.crystalUniforms.uOpacity.value =
+        this.baseCrystalOpacity * Math.max(0.08, 1 - absorption * 0.9);
+      this.photoGroup.scale.setScalar(0.12 + absorption * 0.88);
+      if (this.innerSpace) {
+        this.innerSpace.rotation.set(
+          this.elapsed * 0.18,
+          this.elapsed * 0.3,
+          this.elapsed * 0.11,
+        );
+        this.innerSpace.material.opacity = 0.08 + absorption * 0.28;
+      }
+    }
+    this._sync();
+    this._syncDrawCalls();
     this.visuals.scale.setScalar(
       1 +
         Math.sin(this.elapsed * 0.785398163) * 0.015 +
@@ -540,13 +1056,17 @@ export class CrystalMemoryNode extends MemoryCarrier {
       for (let i = 0; i < this.shardParams.length; i++) {
         const p = this.shardParams[i];
         const a = this.elapsed * p.speed + p.phase;
+        const burst =
+          this.crystalType === CRYSTAL_TYPES.DARK_WEB_PRISON
+            ? 0.08 + reveal * 0.92
+            : 0.42 + reveal * 0.58;
         dummy.position.set(
-          Math.cos(a) * p.radius,
-          Math.sin(this.elapsed * p.bob + p.phase * 2) * p.yRange,
-          Math.sin(a) * p.radius * p.flat,
+          Math.cos(a) * p.radius * burst,
+          Math.sin(this.elapsed * p.bob + p.phase * 2) * p.yRange * burst,
+          Math.sin(a) * p.radius * p.flat * burst,
         );
         dummy.rotation.set(a * p.spin, a * p.spin * 0.7, a * 0.4);
-        dummy.scale.setScalar(p.scale);
+        dummy.scale.setScalar(p.scale * (0.18 + reveal * 0.82));
         dummy.updateMatrix();
         this.shards.setMatrixAt(i, dummy.matrix);
       }
@@ -556,6 +1076,7 @@ export class CrystalMemoryNode extends MemoryCarrier {
     this.photoGroup.position.z +=
       (targetZ - this.photoGroup.position.z) * Math.min(1, dt * 5);
     this._updateBillboard(context.camera, dt);
+    this._applyInteractionOpacity();
   }
   dispose() {
     if (this.disposed) return;

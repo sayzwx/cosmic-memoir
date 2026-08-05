@@ -1,13 +1,16 @@
 import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
 import { CelestialRenderer } from '../core/CelestialRenderer.js';
 import { SpatialMemoryCamera } from './darkMatter/SpatialMemoryCamera.js';
-import { getQualityBudget, normalizeQuality, MAX_ENVIRONMENT_BUDGET } from './darkMatter/qualityBudgets.js';
-import { createDeepSpaceField } from './darkMatter/DeepSpaceField.js';
+import { getQualityBudget, normalizeQuality } from './darkMatter/qualityBudgets.js';
+import { createRedshiftBackdrop } from './redshift/redshiftBackdrop.js';
 import { createLightCone } from './redshift/lightCone.js';
 import { createHubbleFlow } from './redshift/hubbleFlow.js';
 import { createPeculiarField, PECULIAR_STATES } from './redshift/peculiarField.js';
 import { createTimeAxis, ageLabelFor } from './redshift/timeAxis.js';
 import { createSpectralRemnants } from './redshift/spectralRemnants.js';
+import { createAxisBeacons } from './redshift/axisBeacons.js';
+import { createPillars } from './redshift/pillars.js';
+import { createGalaxies } from './redshift/galaxies.js';
 import { spectrumColor, spectrumCss, zToAxisT } from './redshift/redshiftColor.js';
 
 const TELEMETRY_INTERVAL = 1000 / 15;
@@ -15,6 +18,7 @@ const DPR_LIMITS = Object.freeze({ high: 1.5, medium: 1.25, low: 1 });
 const EXTENT_X = 700;
 const AXIS_Y = -70;
 const CAPTURE_POINT = new THREE.Vector3(0, -30, 240);
+const scratchCapture = new THREE.Vector3(0, -30, 240);
 const clamp01 = value => Math.max(0, Math.min(1, Number(value) || 0));
 
 export class RedshiftRenderer extends CelestialRenderer {
@@ -34,6 +38,7 @@ export class RedshiftRenderer extends CelestialRenderer {
     this.axis = null;
     this.remnants = null;
     this.stars = null;
+    this.beacons = null;
     this.cameraRig = null;
     this.aimedBody = null;
     this.hoverBody = null;
@@ -43,6 +48,13 @@ export class RedshiftRenderer extends CelestialRenderer {
     this.capturedBodies = [];
     this.expandedRemnant = null;
     this.timelineDragging = false;
+    this.spaceHeld = false;
+    this.shiftHeld = false;
+    this.swimKeys = new Set();
+    this.rubberDragging = false;
+    this.rubberStartT = 0.5;
+    this.rubberAnchor = 0.5;
+    this.rubberVelocity = 0;
     this.raycaster = new THREE.Raycaster();
     this.ndc = new THREE.Vector2();
     this.axisT = 0.5;
@@ -54,6 +66,7 @@ export class RedshiftRenderer extends CelestialRenderer {
     this.returnScribblePoints = null;
     this._tick = 0;
     this.orbitTarget = new THREE.Vector3(0, -40, 0);
+    this._swimEmitAt = 0;
   }
 
   async _loadShader(name) {
@@ -73,7 +86,7 @@ export class RedshiftRenderer extends CelestialRenderer {
     this.renderer.setSize(width, height, false);
     this.camera.aspect = width / Math.max(1, height);
     this.camera.fov = 55;
-    this.camera.near = 1;
+    this.camera.near = 0.02;
     this.camera.far = 3000;
     this.camera.updateProjectionMatrix();
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -133,31 +146,54 @@ export class RedshiftRenderer extends CelestialRenderer {
         }));
       }
     });
-    this.stars = createDeepSpaceField({
+    this.stars = createRedshiftBackdrop({
       quality: this.quality,
       mobile: this.mobile,
-      capacity: MAX_ENVIRONMENT_BUDGET.stars,
-      radius: 1500,
+      reducedMotion: this.reducedMotion,
+      pixelRatio: this.renderer.getPixelRatio(),
+      axisT: this.axisT,
+      commonPrefix
+    });
+    this.beacons = createAxisBeacons({
+      extentX: EXTENT_X,
+      reducedMotion: this.reducedMotion
+    });
+    this.pillars = createPillars({
+      count: this.budget.pillarCount,
+      extentX: EXTENT_X,
+      radiusMax: 560,
+      radiusNow: 150,
+      reducedMotion: this.reducedMotion,
+      axisT: this.axisT,
+      commonPrefix
+    });
+    this.galaxies = createGalaxies({
+      extentX: EXTENT_X,
+      reducedMotion: this.reducedMotion,
       pixelRatio: this.renderer.getPixelRatio()
     });
 
-    this.modules = [this.stars, this.lightCone, this.flow, this.peculiar, this.axis, this.remnants];
+    this.modules = [this.stars, this.lightCone, this.flow, this.peculiar, this.axis, this.remnants, this.beacons, this.pillars, this.galaxies];
     for (const module of this.modules) this.scene.add(module.object3D);
     this.stars.setReducedMotion(this.reducedMotion);
+    this.stars.reveal();
     this.lightCone.setReducedMotion(this.reducedMotion);
     this.flow.setReducedMotion(this.reducedMotion);
     this.peculiar.setReducedMotion(this.reducedMotion);
+    this.pillars.setReducedMotion(this.reducedMotion);
+    this.galaxies.setReducedMotion(this.reducedMotion);
 
     this.cameraRig = new SpatialMemoryCamera(this.camera, {
       target: this.orbitTarget,
       distance: 480,
-      minDistance: 90,
-      maxDistance: 900,
+      minDistance: 0.02,
+      maxDistance: 4200,
       yaw: 0,
       pitch: 0.06,
       rotateSpeed: 0.0022,
       zoomSpeed: 0.0016,
       damping: 5.2,
+      spiralRate: 0.25,
       reducedMotion: this.reducedMotion
     });
     this.camera.position.set(0, 90, 940);
@@ -335,16 +371,83 @@ export class RedshiftRenderer extends CelestialRenderer {
     }
   }
 
+  _checkTerminalAwakening() {
+    if (this._terminalAwoken) return;
+    if (this.remnants?.countRevealed?.() >= 4) {
+      const terminal = this.remnants.awakenTerminal();
+      if (terminal) {
+        this._terminalAwoken = true;
+        terminal.crystalMaterial.uniforms.uEnergy.value = 0.35;
+        window.dispatchEvent(new CustomEvent('terminalAwakened', {
+          detail: { ...this._remnantDetail(terminal) }
+        }));
+        this._emitStatus('四段记忆已解锁，终末红移晶体苏醒——点击它，见证奇点合唱。');
+      }
+    }
+  }
+
+  _applySingularityFalloff(dt) {
+    if (!this._singularity) return;
+    const t = this._singularity;
+    t.progress = Math.min(1, t.progress + dt / 2.5);
+    const e = t.progress;
+    this.stars?.object3D?.children?.forEach?.(child => {
+      if (child.material?.uniforms?.uOpacity) child.material.uniforms.uOpacity.value = 1 - e * 0.92;
+    });
+    this.lightCone?.setOpacity?.(1 - e * 0.85);
+    this.flow?.object3D?.scale?.setScalar?.(1 - e * 0.6);
+    if (e >= 1 && !t.done) {
+      t.done = true;
+      this._emitStatus('奇点合唱完成：宇宙压缩为一颗光点。');
+      if (navigator.vibrate) navigator.vibrate([40, 60, 80]);
+    }
+  }
+
+  _beginSingularity(terminal) {
+    this._singularity = { progress: 0, done: false };
+    if (this.expandedRemnant) this._collapseRemnant(this.expandedRemnant, true);
+    const composed = this.remnants.composeSingularityPhoto();
+    if (composed) {
+      if (terminal.screenTexture) terminal.screenTexture.dispose();
+      terminal.screenTexture = composed;
+      terminal.screenMaterial.uniforms.uMap.value = composed;
+      terminal.screenMaterial.uniforms.uHasMap.value = 1;
+      terminal.screenMaterial.uniforms.uTune.value = 1;
+    }
+    this.expandedRemnant = terminal;
+    terminal.screen.visible = true;
+    terminal.screen.position.copy(terminal.group.position);
+    terminal.screen.position.z = terminal.group.position.z + 6;
+    terminal.screen.scale.setScalar(1);
+    terminal.open = 0.001;
+    this.phase = 'singularity';
+    this.remnants.beginSingularity(terminal, () => {
+      const proxy = this._singularityProxy || (this._singularityProxy = new THREE.Object3D());
+      proxy.position.copy(this.orbitTarget);
+      this.cameraRig.focus(proxy, {
+        distance: 18,
+        duration: this.reducedMotion ? 0 : 1.6
+      });
+      this._emitStatus('四张照片飞向终末，融合为合成照片。宇宙开始坍缩……');
+    });
+    window.dispatchEvent(new CustomEvent('singularityStarted', {
+      detail: { ...this._remnantDetail(terminal) }
+    }));
+    return true;
+  }
+
   _expandRemnant(remnant) {
     if (this.expandedRemnant) this._collapseRemnant(this.expandedRemnant, true);
     if (this.remnants.expand(remnant)) {
       this.expandedRemnant = remnant;
+      remnant.screenMaterial.uniforms.uTuneCur.value = this.axisT;
+      remnant.tuneCur = this.axisT;
       this.phase = 'focus';
       this.cameraRig.focus(remnant.group, {
         distance: 240,
         duration: this.reducedMotion ? 0 : 0.8
       });
-      this._emitStatus(`已析出：「${remnant.data.title}」`);
+      this._emitStatus(`已析出：「${remnant.data.title}」，滚轮调谐光谱线对齐。`);
     }
   }
 
@@ -359,6 +462,7 @@ export class RedshiftRenderer extends CelestialRenderer {
   }
 
   _returnOverview() {
+    if (this._singularity) return false;
     if (this.expandedRemnant) return this._collapseRemnant();
     return false;
   }
@@ -367,6 +471,16 @@ export class RedshiftRenderer extends CelestialRenderer {
     const next = clamp01(value);
     if (immediate) this.axisT = next;
     this.targetAxisT = next;
+    this._emitAxis();
+  }
+
+  _syncAxis() {
+    const t = this.axisT;
+    this.lightCone.setAxisT(t);
+    this.axis.setAxisT(t);
+    this.remnants.setAxisT(t);
+    this.stars.setAxisT(t);
+    this.pillars.setAxisT(t);
     this._emitAxis();
   }
 
@@ -466,20 +580,51 @@ export class RedshiftRenderer extends CelestialRenderer {
 
   onScroll(deltaY, deltaX = 0, shift = false) {
     if (this.expandedRemnant) {
-      this._collapseRemnant();
-      return true;
+      const delta = Math.abs(deltaY) >= Math.abs(deltaX) ? deltaY : deltaX;
+      if (delta) {
+        this._tuneExpanded(delta);
+        return true;
+      }
+      return false;
     }
     const delta = Math.abs(deltaY) >= Math.abs(deltaX) ? deltaY : deltaX;
     if (!delta) return false;
-    const multiplier = shift ? 3 : 1;
+    if (shift) {
+      this.cameraRig?.zoomBy(1 - delta * 0.0009);
+      return true;
+    }
+    const multiplier = 1;
     const step = delta * 0.0009 * multiplier;
     this._setAxisT(this.targetAxisT + step);
     this._emitTelemetry();
     return true;
   }
 
+  _tuneExpanded(delta) {
+    const remnant = this.expandedRemnant;
+    if (!remnant) return;
+    const step = -delta * 0.0009 * 2.2;
+    const cur = clamp01((remnant.tuneCur ?? this.axisT) + step);
+    remnant.tuneCur = cur;
+    const result = this.remnants.setTune(remnant, cur);
+    if (result?.becameAligned) {
+      this._emitStatus(`光谱线已对齐：「${remnant.data.title}」显影完成。`);
+      if (navigator.vibrate) navigator.vibrate(40);
+    } else if (result && !result.aligned && navigator.vibrate && Math.random() < 0.08) {
+      navigator.vibrate(8);
+    }
+  }
+
   onDragStart(x, y) {
     if (!this._setNdc(x, y)) return false;
+    if (this.spaceHeld) {
+      this.rubberDragging = true;
+      this.rubberStartT = this.axisT;
+      this.rubberAnchor = this.axisT;
+      this.rubberVelocity = 0;
+      this._emitStatus('橡皮筋已拉紧：纵向拖动拉伸时间轴，松开回弹。');
+      return true;
+    }
     if (this._pickSlider(this.ndc)) {
       this.timelineDragging = true;
       return true;
@@ -493,6 +638,15 @@ export class RedshiftRenderer extends CelestialRenderer {
   }
 
   onDrag(deltaX, deltaY, startX, startY, currentX, currentY) {
+    if (this.rubberDragging) {
+      const rect = this.canvas.getBoundingClientRect();
+      if (rect.height) {
+        const stretch = (startY - currentY) / rect.height * 1.6;
+        this._setAxisT(this.rubberAnchor + stretch);
+        this._emitTelemetry();
+      }
+      return true;
+    }
     if (this.timelineDragging) {
       const rect = this.canvas.getBoundingClientRect();
       if (rect.width) {
@@ -506,6 +660,14 @@ export class RedshiftRenderer extends CelestialRenderer {
   }
 
   onDragEnd() {
+    if (this.rubberDragging) {
+      this.rubberDragging = false;
+      const base = this.rubberAnchor;
+      this._setAxisT(base);
+      this.rubberVelocity = (this.axisT - base) * 3.2;
+      this._emitStatus('橡皮筋松手，时间轴弹性回弹。');
+      return;
+    }
     this.timelineDragging = false;
     this.cameraRig?.onDragEnd();
   }
@@ -514,6 +676,9 @@ export class RedshiftRenderer extends CelestialRenderer {
     if (!this._setNdc(x, y)) return false;
     const remnant = this._pickRemnant(this.ndc);
     if (remnant) {
+      if (remnant.awakened && remnant.data.crystalShape === 'dodecahedronFrag' && !this._singularity) {
+        return this._beginSingularity(remnant);
+      }
       if (this.expandedRemnant === remnant) this._collapseRemnant(remnant);
       else this._expandRemnant(remnant);
       return true;
@@ -527,29 +692,66 @@ export class RedshiftRenderer extends CelestialRenderer {
     return false;
   }
 
-  onPinch(scale, _centerX, _centerY, phase = 'move') {
+  onPinch(scale, _centerX, _centerY, phase = 'move', centerYDelta = 0) {
     if (this.expandedRemnant) this._collapseRemnant();
     if (phase === 'end') {
       this.cameraRig?.onPinchEnd();
       return true;
     }
+    const vertical = Math.abs(centerYDelta || 0);
+    if (vertical > 0 && Math.abs(scale - 1) < 0.06) {
+      const step = centerYDelta * 0.0016;
+      this._setAxisT(this.targetAxisT + step);
+      this._emitTelemetry();
+      return true;
+    }
     if (this.cameraRig && Number.isFinite(scale) && scale > 0) {
-      this.cameraRig.targetDistance = THREE.MathUtils.clamp(
-        (this.cameraRig.targetDistance || 480) / scale,
-        this.cameraRig.minDistance,
-        this.cameraRig.maxDistance
-      );
+      this.cameraRig._setTargetDistance((this.cameraRig.targetDistance || 480) / scale);
     }
     return true;
   }
 
-  onKeyDown(key) {
-    if (key === 'Escape') return this._returnOverview();
+  onKeyUp(key) {
     if (key === ' ' || key === 'Spacebar') {
+      if (!this.spaceHeld) return false;
+      this.spaceHeld = false;
+      if (this.rubberDragging) return false;
       const body = this.beamingBody || (this.hoverBody && (this.hoverBody.state === PECULIAR_STATES.LOCKING || this.hoverBody.state === PECULIAR_STATES.LOCKED) ? this.hoverBody : null);
       if (body) return this._captureOrRelease(body);
       if (this.expandedRemnant) return this._collapseRemnant();
       return false;
+    }
+    if (key === 'Shift') this.shiftHeld = false;
+    this.swimKeys.delete(key);
+    return false;
+  }
+
+  onKeyDown(key, event = null) {
+    if (key === 'Shift') this.shiftHeld = true;
+    const swimKey = this.shiftHeld && (key === 'ArrowUp' || key === 'ArrowDown' || key === 'w' || key === 'W' || key === 's' || key === 'S');
+    if (swimKey) {
+      this.swimKeys.add(key);
+      return true;
+    }
+    if (key === 'Escape') return this._returnOverview();
+    if (key === '+' || key === '=' || key === 'Add') {
+      this.cameraRig?.zoomBy(1.25);
+      return true;
+    }
+    if (key === '-' || key === '_' || key === 'Subtract') {
+      this.cameraRig?.zoomBy(0.8);
+      return true;
+    }
+    if (key === '0') {
+      this.cameraRig?.resetZoom();
+      return true;
+    }
+    if (key === ' ' || key === 'Spacebar') {
+      if (!this.spaceHeld) {
+        this.spaceHeld = true;
+        return true;
+      }
+      return true;
     }
     if (key === 'Tab') {
       const candidates = this.peculiar.bodies.filter(
@@ -580,8 +782,31 @@ export class RedshiftRenderer extends CelestialRenderer {
     this._emitTelemetry(true);
   }
 
+  zoomBy(factor) {
+    return this.cameraRig?.zoomBy(Number(factor) || 1) ?? false;
+  }
+
+  resetZoom() {
+    return this.cameraRig?.resetZoom() ?? false;
+  }
+
   update(deltaTime, elapsedTime) {
     const dt = Math.min(Math.max(deltaTime || 0, 0), 0.05);
+    if (this.rubberVelocity !== 0 && !this.rubberDragging) {
+      this.rubberVelocity *= Math.exp(-dt * 7.5);
+      const displacement = this.axisT - this.rubberAnchor;
+      this.rubberVelocity += -displacement * dt * 90;
+      const next = this.axisT + this.rubberVelocity * dt;
+      if (Math.abs(this.rubberVelocity) < 0.0004 && Math.abs(next - this.rubberAnchor) < 0.0005) {
+        this.axisT = this.rubberAnchor;
+        this.targetAxisT = this.rubberAnchor;
+        this.rubberVelocity = 0;
+      } else {
+        this.axisT = clamp01(next);
+      }
+      this._syncAxis();
+      this._emitTelemetry();
+    }
     const target = this.targetAxisT;
     if (Math.abs(this.axisT - target) > 0.0004) {
       const rate = 1 - Math.exp(-dt * (this.reducedMotion ? 12 : 6));
@@ -590,6 +815,8 @@ export class RedshiftRenderer extends CelestialRenderer {
       this.lightCone.setAxisT(t);
       this.axis.setAxisT(t);
       this.remnants.setAxisT(t);
+      this.stars.setAxisT(t);
+      this.pillars.setAxisT(t);
       this._emitAxis();
     }
     const label = ageLabelFor(this.axisT);
@@ -597,16 +824,23 @@ export class RedshiftRenderer extends CelestialRenderer {
     this.axis.setLabel(label, css);
 
     this.cameraRig?.update(dt);
+    this._updateClipPlanes();
+    this._applySwim(dt);
     this.stars?.update(dt, elapsedTime);
     this.lightCone?.update(dt, elapsedTime);
     this.flow?.update(dt);
     this.peculiar?.update(dt, elapsedTime, {
       axisT: this.axisT,
       peculiarVelocity: this.rsParams.peculiarVelocity || 0.3,
-      capturePoint: CAPTURE_POINT
+      capturePoint: this._effectiveCapturePoint()
     });
     this.axis?.update(dt, elapsedTime);
     this.remnants?.update(dt, elapsedTime);
+    this.beacons?.update(dt, elapsedTime, this.camera);
+    this.pillars?.update(dt, elapsedTime);
+    this.galaxies?.update(dt, elapsedTime);
+    this._checkTerminalAwakening();
+    this._applySingularityFalloff(dt);
 
     if (this.beamingBody) {
       const from = this.camera.position;
@@ -619,6 +853,8 @@ export class RedshiftRenderer extends CelestialRenderer {
 
     if (this.expandedRemnant) {
       this.expandedRemnant.screen.quaternion.copy(this.camera.quaternion);
+      const result = this.remnants.setTune(this.expandedRemnant, this.expandedRemnant.tuneCur ?? this.axisT);
+      if (result?.becameAligned && navigator.vibrate && this.mobile) navigator.vibrate(40);
     }
 
     if (this.returnScribble && elapsedTime > 2) {
@@ -627,6 +863,45 @@ export class RedshiftRenderer extends CelestialRenderer {
 
     this._tick++;
     if (this._tick % 8 === 0) this._emitTelemetry();
+  }
+
+  _applySwim(dt) {
+    if (!this.cameraRig) return;
+    let dir = 0;
+    if (this.swimKeys.has('ArrowUp') || this.swimKeys.has('w') || this.swimKeys.has('W')) dir += 1;
+    if (this.swimKeys.has('ArrowDown') || this.swimKeys.has('s') || this.swimKeys.has('S')) dir -= 1;
+    if (!dir && this.joystickDir) {
+      dir = Math.abs(this.joystickDir) > 0.15 ? (this.joystickDir > 0 ? 1 : -1) : 0;
+    }
+    if (!dir) return;
+    this.cameraRig.swim(dir * 260 * dt, { min: -EXTENT_X - 90, max: EXTENT_X + 90 });
+    const now = performance.now();
+    if (now - this._swimEmitAt > 900) {
+      this._swimEmitAt = now;
+      this._emitStatus('逆流游泳：' + (dir > 0 ? '溯向原初' : '漂向终末'));
+    }
+  }
+
+  swimFromJoystick(normalizedY) {
+    this.joystickDir = Number.isFinite(normalizedY) ? Math.max(-1, Math.min(1, normalizedY)) : 0;
+  }
+
+  _effectiveCapturePoint() {
+    const x = this.cameraRig?.target?.x ?? 0;
+    return scratchCapture.set(x, -30, 240);
+  }
+
+  _updateClipPlanes() {
+    const rig = this.cameraRig;
+    if (!rig) return;
+    const d = Math.max(0.02, rig.distance || rig.targetDistance || 480);
+    const near = Math.min(Math.max(d * 0.08, 0.002), 320);
+    const far = Math.max(Math.min(d * 42, 20000), 4200);
+    if (Math.abs(this.camera.near - near) > 1e-4 || Math.abs(this.camera.far - far) > 1) {
+      this.camera.near = near;
+      this.camera.far = far;
+      this.camera.updateProjectionMatrix();
+    }
   }
 
   onResize(width, height) {
@@ -657,7 +932,7 @@ export class RedshiftRenderer extends CelestialRenderer {
     }
     for (const module of this.modules) module.dispose();
     this.modules.length = 0;
-    this.lightCone = this.flow = this.peculiar = this.axis = this.remnants = this.stars = null;
+    this.lightCone = this.flow = this.peculiar = this.axis = this.remnants = this.stars = this.beacons = null;
     this.cameraRig = null;
     this.aimedBody = this.hoverBody = this.beamingBody = null;
     this.expandedRemnant = null;

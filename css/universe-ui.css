@@ -60,6 +60,55 @@
 .m8-spatial__body { max-width: 38em; color: #d0ced5; font-size: .78rem; line-height: 1.75; letter-spacing: .035em; }
 .m8-spatial__status { margin-top: .5rem; color: #9995a2; font: .62rem/1.5 "JetBrains Mono", monospace; }
 
+.m8-spatial__read-particles {
+  position: absolute;
+  left: 50%;
+  top: 44%;
+  width: min(38rem, 80vw);
+  transform: translate(-50%, -50%);
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: .08em;
+  pointer-events: none;
+  opacity: 0;
+}
+.m8-spatial__read-particles.is-visible { opacity: 1; }
+.m8-spatial__read-particles span {
+  display: inline-block;
+  color: var(--m8-accent);
+  font: 300 clamp(.82rem, 1.6vw, 1.05rem)/1.7 "Noto Serif SC", serif;
+  text-shadow: 0 0 14px color-mix(in srgb, var(--m8-accent) 75%, transparent);
+  opacity: 0;
+  transform: translate3d(0, 22px, 0) scale(.86);
+  animation: m8ReadParticle .55s cubic-bezier(.22, 1, .36, 1) forwards;
+  animation-delay: calc(var(--i) * 60ms);
+}
+.m8-spatial__read-particles.is-closing span {
+  animation: m8ReadParticleOut .28s ease-in forwards;
+  animation-delay: calc((var(--count) - var(--i)) * 30ms);
+}
+@keyframes m8ReadParticle {
+  to { opacity: .9; transform: translate3d(0, 0, 0) scale(1); }
+}
+@keyframes m8ReadParticleOut {
+  to { opacity: 0; transform: translate3d(0, -18px, 0) scale(.75); }
+}
+.m8-spatial__close-hint {
+  position: absolute;
+  left: 50%;
+  bottom: max(2rem, env(safe-area-inset-bottom));
+  margin: 0;
+  color: #c8c4ce;
+  font: .58rem/1.4 "JetBrains Mono", monospace;
+  letter-spacing: .16em;
+  opacity: 0;
+  transform: translate(-50%, 8px);
+  pointer-events: none;
+  transition: opacity .35s ease, transform .35s ease;
+}
+.m8-spatial__close-hint.is-visible { opacity: .72; transform: translate(-50%, 0); }
+
 .m8-spatial__count {
   position: absolute;
   left: max(1.5rem, env(safe-area-inset-left));
@@ -107,6 +156,7 @@ body.m8-active #nav-bar { opacity: 0; visibility: hidden; pointer-events: none; 
 @media (max-width: 720px) {
   .m8-spatial__caption { left: max(1.5rem, env(safe-area-inset-left)); bottom: max(7rem, calc(env(safe-area-inset-bottom) + 6rem)); }
   .m8-spatial__hint { bottom: max(4.2rem, calc(env(safe-area-inset-bottom) + 3rem)); left: max(1.5rem, env(safe-area-inset-left)); right: auto; }
+  .m8-spatial__close-hint { bottom: max(1.6rem, env(safe-area-inset-bottom)); }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -215,6 +265,65 @@ body.m8-active #nav-bar { opacity: 0; visibility: hidden; pointer-events: none; 
   transition: color .4s ease;
 }
 .m9-spatial__peculiar.is-warm { color: var(--m9-accent); }
+
+.m9-spatial__zoom {
+  position: absolute;
+  right: max(1.5rem, env(safe-area-inset-right));
+  bottom: max(6.5rem, calc(env(safe-area-inset-bottom) + 5.5rem));
+  display: flex;
+  flex-direction: column;
+  gap: .4rem;
+  align-items: center;
+}
+.m9-spatial__zoom-btn {
+  width: 2.1rem;
+  height: 2.1rem;
+  display: grid;
+  place-items: center;
+  border: 1px solid rgba(236, 233, 246, .22);
+  border-radius: 50%;
+  background: rgba(10, 10, 26, .45);
+  color: #d8d5e2;
+  font: 500 1rem/1 "JetBrains Mono", monospace;
+  cursor: pointer;
+  transition: border-color .2s ease, color .2s ease, background .2s ease, transform .1s ease;
+  backdrop-filter: blur(4px);
+}
+.m9-spatial__zoom-btn:hover { border-color: var(--m9-accent); color: var(--m9-accent); background: rgba(10, 10, 26, .7); }
+.m9-spatial__zoom-btn:active { transform: scale(.92); }
+.m9-spatial__zoom-btn:focus-visible { outline: 2px solid var(--m9-accent); outline-offset: 3px; }
+
+.m9-spatial__joystick {
+  position: absolute;
+  left: max(1.5rem, env(safe-area-inset-left));
+  bottom: max(6rem, calc(env(safe-area-inset-bottom) + 5rem));
+  width: 5.5rem;
+  height: 5.5rem;
+  border-radius: 50%;
+  border: 1px solid rgba(236, 233, 246, .28);
+  background: radial-gradient(circle, rgba(18, 18, 40, .5) 0%, rgba(10, 10, 26, .38) 100%);
+  backdrop-filter: blur(4px);
+  display: none;
+  touch-action: none;
+  user-select: none;
+}
+.m9-spatial__joystick.is-visible { display: block; }
+.m9-spatial__joystick-knob {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 2.4rem;
+  height: 2.4rem;
+  margin: -1.2rem 0 0 -1.2rem;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, rgba(240, 217, 78, .85), rgba(200, 120, 40, .7));
+  box-shadow: 0 0 12px rgba(240, 217, 78, .35);
+  transition: transform .08s linear;
+  pointer-events: none;
+}
+@media (pointer: coarse), (max-width: 720px) {
+  .m9-spatial__joystick.is-visible { display: block; }
+}
 
 body.m9-active #physics-hud,
 body.m9-active #narrative-layer,

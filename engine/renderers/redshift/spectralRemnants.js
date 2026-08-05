@@ -55,6 +55,9 @@ const SCREEN_FRAGMENT = `
   uniform float uOpen;
   uniform float uTime;
   uniform vec3 uTint;
+  uniform float uTune;      // 0=未对齐, 1=已对齐
+  uniform float uTuneTarget; // 目标光谱线位置 (0-1 映射)
+  uniform float uTuneCur;    // 当前光谱线位置
   varying vec2 vUv;
 
   vec3 cm_spectralDispersion(vec2 p);
@@ -70,11 +73,27 @@ const SCREEN_FRAGMENT = `
     if (uHasMap < 0.5) {
       photo = vec4(uTint * (0.5 + cm_fbm6(vUv * 4.0 + uTime * 0.05) * 0.6), 1.0);
     }
+    if (uTune < 0.999) {
+      float misalign = 1.0 - uTune;
+      vec2 shift = vec2((uTuneCur - 0.5) * 0.06 * (1.0 + misalign * 2.0), 0.0);
+      vec2 offsetUv = vUv - shift * misalign;
+      vec4 shifted = texture2D(uMap, offsetUv);
+      if (uHasMap < 0.5) {
+        shifted = vec4(uTint * (0.5 + cm_fbm6(offsetUv * 4.0 + uTime * 0.05) * 0.6), 1.0);
+      }
+      photo = mix(photo, shifted, misalign * 0.7);
+      float streak = exp(-abs(p.x + (uTuneCur - 0.5) * 2.0) * 26.0);
+      photo.rgb += vec3(0.4, 0.7, 1.0) * streak * misalign * 0.5;
+    }
     float frameWidth = 0.015 + (1.0 - uOpen) * 0.02;
     float frame = smoothstep(frameWidth, 0.0, abs(r - 0.94));
     vec3 dispersion = cm_spectralDispersion(p);
     vec3 color = mix(photo.rgb, dispersion, frame * 0.85);
     color += dispersion * exp(-abs(r - 0.94) * 46.0) * 0.5 * uOpen;
+    float targetLine = exp(-abs(p.x - (uTuneTarget - 0.5) * 2.0) * 60.0);
+    float curLine = exp(-abs(p.x - (uTuneCur - 0.5) * 2.0) * 60.0);
+    color += vec3(1.0, 0.98, 0.85) * targetLine * 0.6 * uOpen;
+    color += vec3(0.55, 0.75, 1.0) * curLine * (0.4 + uTune * 0.6) * uOpen;
     float alpha = max(photo.a, frame) * gate * uOpen;
     if (alpha < 0.008) discard;
     gl_FragColor = vec4(color, alpha);
@@ -254,6 +273,7 @@ export function createSpectralRemnants(options = {}) {
   const object3D = new THREE.Group();
   const remnants = [];
   const pickTargets = [];
+  let singularity = null;
 
   for (const item of data) {
     const tint = item.energyColor || '#ffffff';
@@ -267,7 +287,10 @@ export function createSpectralRemnants(options = {}) {
         uHasMap: { value: photoTexture ? 1 : 0 },
         uOpen: { value: 0 },
         uTime: { value: 0 },
-        uTint: { value: new THREE.Color(tint) }
+        uTint: { value: new THREE.Color(tint) },
+        uTune: { value: 0 },
+        uTuneTarget: { value: 0.5 },
+        uTuneCur: { value: 0.5 }
       },
       transparent: true,
       depthWrite: false,
@@ -340,7 +363,9 @@ export function createSpectralRemnants(options = {}) {
       expanded: false,
       revealTime: 0,
       axisT: item.axisT,
-      converged: 0
+      converged: 0,
+      tuned: false,
+      tuneTarget: item.axisT ?? 0.5
     };
     hit.userData.remnant = remnant;
     object3D.add(built.group);
@@ -369,6 +394,60 @@ export function createSpectralRemnants(options = {}) {
         remnant.targetProgress = d < 0.05 ? 1 : (d < 0.16 ? (0.16 - d) / 0.11 : 0);
       }
     },
+    countRevealed() {
+      return remnants.filter(item => item.enabled && item.progress > 0.9 && item.data.crystalShape !== 'dodecahedronFrag').length;
+    },
+    getTerminal() {
+      return remnants.find(item => item.data.crystalShape === 'dodecahedronFrag') || null;
+    },
+    awakenTerminal() {
+      const terminal = this.getTerminal();
+      if (!terminal || terminal.enabled) return terminal || null;
+      terminal.enabled = true;
+      terminal.targetProgress = 0;
+      terminal.awakened = true;
+      return terminal;
+    },
+    composeSingularityPhoto() {
+      const sources = remnants.filter(item => item.screenTexture && item.data.crystalShape !== 'dodecahedronFrag');
+      const canvas = typeof document !== 'undefined' ? document.createElement('canvas') : null;
+      if (!canvas || !sources.length) return null;
+      canvas.width = 512;
+      canvas.height = 384;
+      const ctx = canvas.getContext('2d');
+      const cells = Math.min(sources.length, 4);
+      const cols = 2;
+      const rows = Math.ceil(cells / cols);
+      for (let i = 0; i < cells; i++) {
+        const tex = sources[i].screenTexture;
+        if (!tex?.image) continue;
+        const cellW = canvas.width / cols;
+        const cellH = canvas.height / rows;
+        ctx.globalAlpha = 0.92;
+        ctx.drawImage(tex.image, (i % cols) * cellW, Math.floor(i / cols) * cellH, cellW, cellH);
+      }
+      ctx.globalAlpha = 1;
+      const texture = new THREE.CanvasTexture(canvas);
+      texture.colorSpace = THREE.SRGBColorSpace;
+      return texture;
+    },
+    beginSingularity(terminal, onDone = null) {
+      if (!terminal) return false;
+      singularity = {
+        terminal,
+        agg: 0,
+        duration: 2.2,
+        done: false,
+        onDone
+      };
+      for (const remnant of remnants) {
+        if (remnant !== terminal && remnant.screen) {
+          remnant._aggFrom = remnant.screen.position.clone();
+          remnant.screen.visible = true;
+        }
+      }
+      return true;
+    },
     enableCounterflow() {
       const remnant = remnants.find(item => item.data.crystalShape === 'doubleHelix');
       if (!remnant || remnant.enabled) return remnant || null;
@@ -391,7 +470,18 @@ export function createSpectralRemnants(options = {}) {
         const p = remnant.progress;
         remnant.revealTime += deltaTime;
         const scale = 0.01 + p * (0.85 + Math.sin(elapsedTime * 1.4) * 0.05 * p);
-        remnant.group.scale.setScalar(reducedMotion ? Math.max(scale, 0.01) : scale);
+        const tAxis = remnant.axisT;
+        let strain = 1;
+        let squash = 1;
+        if (tAxis !== null && tAxis !== undefined) {
+          strain = 1 + (0.5 - tAxis) * 0.55;
+          squash = 1 + (tAxis - 0.5) * 0.7;
+        }
+        remnant.group.scale.set(
+          reducedMotion ? Math.max(scale * strain, 0.01) : scale * strain,
+          reducedMotion ? Math.max(scale * squash, 0.01) : scale * squash,
+          reducedMotion ? Math.max(scale * strain, 0.01) : scale * strain
+        );
         remnant.crystalMaterial.uniforms.uEnergy.value = p;
         remnant.crystalMaterial.uniforms.uAlpha.value = 0.15 + p * 0.85;
         remnant.crystalMaterial.uniforms.uTime.value = elapsedTime;
@@ -439,6 +529,22 @@ export function createSpectralRemnants(options = {}) {
           }
         }
       }
+      if (singularity) {
+        singularity.agg += deltaTime / Math.max(0.001, singularity.duration);
+        const t = Math.min(1, singularity.agg);
+        for (const remnant of remnants) {
+          if (remnant === singularity.terminal || !remnant.screen) continue;
+          const src = remnant._aggFrom || (remnant._aggFrom = remnant.screen.position.clone());
+          remnant.screen.position.lerpVectors(src, singularity.terminal.screen.position, t);
+          remnant.screen.scale.setScalar(Math.max(0.05, 1 - t * 0.8));
+          remnant.screenMaterial.uniforms.uOpen.value = Math.max(remnant.open, 1 - t);
+          remnant.screen.visible = t < 1;
+        }
+        if (t >= 1 && !singularity.done) {
+          singularity.done = true;
+          if (singularity.onDone) singularity.onDone(singularity.terminal);
+        }
+      }
     },
     expand(remnant) {
       if (!remnant || remnant.expanded) return false;
@@ -458,6 +564,18 @@ export function createSpectralRemnants(options = {}) {
       remnant.screenMaterial.uniforms.uOpen.value = 0;
       remnant.expandSent = false;
       return true;
+    },
+    setTune(remnant, currentAxisT) {
+      if (!remnant || !remnant.screen.visible) return null;
+      const cur = THREE.MathUtils.clamp(Number(currentAxisT) || 0, 0, 1);
+      remnant.screenMaterial.uniforms.uTuneCur.value = cur;
+      remnant.screenMaterial.uniforms.uTuneTarget.value = remnant.tuneTarget;
+      const error = Math.abs(cur - remnant.tuneTarget);
+      const aligned = error <= 0.05;
+      const wasAligned = remnant.tuned;
+      remnant.tuned = aligned;
+      remnant.screenMaterial.uniforms.uTune.value = aligned ? 1 : 0;
+      return { aligned, error, becameAligned: aligned && !wasAligned };
     },
     setReducedMotion(value) {
       if (value) {

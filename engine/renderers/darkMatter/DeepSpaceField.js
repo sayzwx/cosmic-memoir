@@ -9,10 +9,10 @@ vec3 p=vec3(position.x*c-position.z*s,position.y,position.x*s+position.z*c);vec4
 float twinkle=mix(1.,.68+.32*sin(uTime*(.35+aSeed*1.7)+aSeed*57.)*.5+.16,uMotion);
 float viewportScale=clamp(sqrt(uViewport.y/900.),.82,1.16);gl_PointSize=clamp(aSize*twinkle*viewportScale,.5,uMaxSize)*uPixelRatio;
 gl_Position=projectionMatrix*mv;vColor=aColor*(.78+.3*twinkle);vAlpha=(.42+aLayer*.2)*twinkle;vShape=step(.82,aSeed);}`;
-const FRAGMENT=`varying vec3 vColor;varying float vAlpha,vShape;void main(){vec2 p=abs(gl_PointCoord-.5);
+const FRAGMENT=`uniform float uOpacity;varying vec3 vColor;varying float vAlpha,vShape;void main(){vec2 p=abs(gl_PointCoord-.5);
 float diamond=p.x+p.y;float cross=min(max(p.x*5.,p.y),max(p.y*5.,p.x));float shape=mix(diamond,min(diamond,cross),vShape);
 if(shape>.5)discard;float aa=max(fwidth(shape)*.7,.025);float edge=1.0-smoothstep(.5-aa,.5,shape);
-gl_FragColor=vec4(vColor,edge*vAlpha);}`;
+gl_FragColor=vec4(vColor,edge*vAlpha*uOpacity);}`;
 const PALETTE=[[.56,.77,1.],[.86,.91,1.],[1.,.86,.65],[.42,.84,1.],[1.,.68,.42]];
 
 export function createDeepSpaceField(options={}){
@@ -31,7 +31,7 @@ export function createDeepSpaceField(options={}){
   const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.BufferAttribute(positions,3));
   geometry.setAttribute('aColor',new THREE.BufferAttribute(colors,3));geometry.setAttribute('aLayer',new THREE.BufferAttribute(layers,1));
   geometry.setAttribute('aSeed',new THREE.BufferAttribute(seeds,1));geometry.setAttribute('aSize',new THREE.BufferAttribute(sizes,1));
-  const uniforms={uTime:{value:0},uPixelRatio:{value:options.pixelRatio??1},uMotion:{value:1},uMaxSize:{value:options.mobile?6:8},uViewport:{value:new THREE.Vector2(1920,1080)}};
+const uniforms={uTime:{value:0},uPixelRatio:{value:options.pixelRatio??1},uMotion:{value:1},uOpacity:{value:1},uMaxSize:{value:options.mobile?6:8},uViewport:{value:new THREE.Vector2(1920,1080)}};
   const material=new THREE.ShaderMaterial({uniforms,vertexShader:VERTEX,fragmentShader:FRAGMENT,transparent:true,depthWrite:false,
     blending:THREE.AdditiveBlending,extensions:{derivatives:true}});
   const object3D=new THREE.Points(geometry,material);object3D.frustumCulled=false;

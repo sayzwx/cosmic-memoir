@@ -20,6 +20,8 @@ const m8Status = byId('m8-status');
 const m8Progress = byId('m8-progress');
 const m8Action = byId('m8-anchor-action');
 const m8List = byId('m8-entity-list');
+const m8ReadParticles = byId('m8-read-particles');
+const m8CloseHint = byId('m8-close-hint');
 const m9 = byId('m9-experience');
 const m9Chapter = byId('m9-chapter');
 const m9Age = byId('m9-age');
@@ -28,6 +30,11 @@ const m9PanelBody = byId('m9-panel-body');
 const m9Status = byId('m9-status');
 const m9RemnantCount = byId('m9-remnant-count');
 const m9Peculiar = byId('m9-peculiar-count');
+const m9ZoomIn = byId('m9-zoom-in');
+const m9ZoomOut = byId('m9-zoom-out');
+const m9ZoomReset = byId('m9-zoom-reset');
+const m9Joystick = byId('m9-joystick');
+const m9JoystickKnob = m9Joystick?.querySelector('.m9-spatial__joystick-knob');
 const m9List = byId('m9-remnant-list');
 const chapterDock = byId('chapter-dock');
 const dockPrev = byId('dock-prev');
@@ -45,12 +52,69 @@ let completedMemory = null;
 let m9Spectra = [];
 let m9Revealed = new Set();
 let m9PeculiarTotal = 0;
+let m8InteractionState = 'IDLE';
+let m8CloseHintTimer = null;
+let m8ReadParticleTimer = null;
 
 const clamp01 = value => Math.max(0, Math.min(1, Number.isFinite(Number(value)) ? Number(value) : 0));
 
 function setM8Status(text) {
   if (!m8Status || typeof text !== 'string' || !text.trim() || m8Status.textContent === text) return;
   m8Status.textContent = text;
+}
+
+function renderM8ReadParticles(text = '') {
+  if (!m8ReadParticles) return;
+  const characters = Array.from(String(text));
+  m8ReadParticles.style.setProperty('--count', characters.length);
+  m8ReadParticles.replaceChildren(
+    ...characters.map((character, index) => {
+      const span = document.createElement('span');
+      span.textContent = character === ' ' ? '\u00a0' : character;
+      span.style.setProperty('--i', index);
+      return span;
+    }),
+  );
+  m8ReadParticles.classList.toggle('is-visible', m8InteractionState === 'READ');
+}
+
+function setM8InteractionState(state, detail = {}) {
+  m8InteractionState = state || 'IDLE';
+  clearTimeout(m8ReadParticleTimer);
+  if (m8) m8.dataset.state = m8InteractionState;
+  m8?.classList.toggle('is-reading', m8InteractionState === 'READ');
+  m8?.classList.toggle('is-closing', m8InteractionState === 'CLOSE');
+  if (m8CloseHint) {
+    clearTimeout(m8CloseHintTimer);
+    const show = m8InteractionState === 'READ' && matchMedia('(pointer: coarse)').matches;
+    m8CloseHint.classList.toggle('is-visible', show);
+    m8CloseHint.setAttribute('aria-hidden', String(!show));
+    if (show) m8CloseHintTimer = setTimeout(() => m8CloseHint.classList.remove('is-visible'), 2000);
+  }
+  if (m8InteractionState === 'READ') {
+    m8ReadParticles?.classList.remove('is-closing');
+    const readText = detail.body || detail.prompt || m8Body?.textContent || '';
+    m8ReadParticles?.replaceChildren();
+    m8ReadParticleTimer = setTimeout(() => {
+      if (m8InteractionState !== 'READ') return;
+      renderM8ReadParticles(readText);
+      m8ReadParticleTimer = setTimeout(() => {
+      if (m8InteractionState === 'READ') m8ReadParticles?.classList.remove('is-visible');
+      }, 5000);
+    }, 300);
+  } else if (m8ReadParticles) {
+    if (m8InteractionState === 'CLOSE') {
+      m8ReadParticles.classList.add('is-visible', 'is-closing');
+      setTimeout(() => {
+        if (m8InteractionState === 'CLOSE') {
+          m8ReadParticles.classList.remove('is-visible', 'is-closing');
+        }
+      }, 360);
+    } else {
+      m8ReadParticles.classList.remove('is-visible', 'is-closing');
+    }
+  }
+  renderM8Focus();
 }
 
 function setCaptionFocus(focused) {
@@ -156,7 +220,7 @@ function renderM8Focus() {
   const state = String(carrier.state || '').toUpperCase();
   const visited = Boolean(entity && visitedEntityIds.has(entity.id));
   const revealed = Boolean(carrier.revealed) || ['REVEALED', 'CAPTURED'].includes(state);
-  const canCapture = Boolean(entity && !visited && carrier.locked !== true && (carrier.canCapture ?? revealed));
+  const canCapture = Boolean(entity && !visited && m8InteractionState === 'READ' && carrier.locked !== true && (carrier.canCapture ?? revealed));
   if (m8Action) {
     m8Action.disabled = !canCapture;
     m8Action.dataset.action = canCapture ? 'activate' : '';
@@ -175,6 +239,7 @@ function renderM8Focus() {
 
 function resetM8(memory) {
   activeMemory = memory;
+  m8InteractionState = 'IDLE';
   completedMemory = null;
   focusedEntityId = null;
   visitedEntityIds = new Set();
@@ -259,6 +324,7 @@ function setM9Active(memory) {
   m9?.classList.toggle('is-active', isM9);
   m9?.setAttribute('aria-hidden', String(!isM9));
   if (m9) m9.inert = !isM9;
+  setM9JoystickVisible(isM9);
   if (isM9) {
     resetM9(memory);
     activeMemory = memory;
@@ -415,6 +481,21 @@ window.addEventListener('spatialMemoryFocus', event => {
     : (detail.status || detail.prompt || (focusedEntityId ? '已对准。按 Space 扫描。' : '继续移动视角寻找记忆。')));
   setCaptionFocus(focusedEntityId);
   renderM8Focus();
+});
+
+window.addEventListener('darkMatterStateChange', event => {
+  const detail = event.detail || {};
+  if (!matchesActiveMemory(detail)) return;
+  setM8InteractionState(detail.interactionState, detail);
+  if (detail.interactionState === 'FOCUS') {
+    setM8Status('相机正在对准晶体。按空格展开记忆。');
+  } else if (detail.interactionState === 'EXPAND') {
+    setM8Status('记忆正在展开……');
+  } else if (detail.interactionState === 'READ') {
+    setM8Status('照片已清晰显现。按 Enter 锚定记忆，按 Esc 收回。');
+  } else if (detail.interactionState === 'CLOSE') {
+    setM8Status('记忆正在收回……');
+  }
 });
 
 window.addEventListener('spatialMemoryVisited', event => {
@@ -582,7 +663,7 @@ window.addEventListener('redshiftReady', event => {
     m9PeculiarTotal = Number(detail.peculiarCount) || 0;
     m9Peculiar.textContent = `本动星体 0 / ${m9PeculiarTotal}`;
   }
-  setM9Status('滚轮滑动时间轴；对准逆流星体停留 1 秒锁定，点击捕获。');
+  setM9Status('滚轮滑动时间轴，Shift+滚轮缩放；对准逆流星体停留 1 秒锁定，点击捕获。');
 });
 
 window.addEventListener('redshiftChange', event => {
@@ -650,6 +731,66 @@ window.addEventListener('memoirComplete', () => {
 nextBtn?.addEventListener('click', () => requestNextMemory());
 prevBtn?.addEventListener('click', () => requestPrevMemory());
 
+function m9Zoom(factor) {
+  const scene = app.router.currentScene;
+  if (scene?.zoomBy) scene.zoomBy(factor);
+}
+m9ZoomIn?.addEventListener('click', () => m9Zoom(1.25));
+m9ZoomOut?.addEventListener('click', () => m9Zoom(0.8));
+m9ZoomReset?.addEventListener('click', () => {
+  const scene = app.router.currentScene;
+  if (scene?.resetZoom) scene.resetZoom();
+});
+
+function setM9JoystickVisible(visible) {
+  m9Joystick?.classList.toggle('is-visible', Boolean(visible));
+  if (!visible && m9JoystickKnob) m9JoystickKnob.style.transform = 'translate(0px, 0px)';
+}
+
+function m9JoystickSwim(normalizedY) {
+  const scene = app.router.currentScene;
+  if (scene?.swimFromJoystick) scene.swimFromJoystick(normalizedY);
+  else if (!normalizedY) {
+    const rig = scene?.cameraRig;
+    if (rig?.target?.x) rig.target.x = Math.min(Math.max(rig.target.x, -790), 790);
+  }
+}
+
+(function initM9Joystick() {
+  if (!m9Joystick || !m9JoystickKnob) return;
+  const R = 64;
+  let active = false, pointerId = null;
+  const move = (clientX, clientY) => {
+    const rect = m9Joystick.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    let dx = clientX - cx;
+    let dy = clientY - cy;
+    const len = Math.hypot(dx, dy);
+    if (len > R) { dx = dx / len * R; dy = dy / len * R; }
+    m9JoystickKnob.style.transform = `translate(${dx}px, ${dy}px)`;
+    m9JoystickSwim(-dy / R);
+  };
+  m9Joystick.addEventListener('pointerdown', event => {
+    if (!active && document.body.classList.contains('m9-active')) {
+      active = true; pointerId = event.pointerId;
+      m9Joystick.setPointerCapture(pointerId);
+      move(event.clientX, event.clientY);
+    }
+  });
+  m9Joystick.addEventListener('pointermove', event => {
+    if (active && event.pointerId === pointerId) move(event.clientX, event.clientY);
+  });
+  const release = () => {
+    if (!active) return;
+    active = false; pointerId = null;
+    m9JoystickKnob.style.transform = 'translate(0px, 0px)';
+    m9JoystickSwim(0);
+  };
+  m9Joystick.addEventListener('pointerup', release);
+  m9Joystick.addEventListener('pointercancel', release);
+})();
+
 document.addEventListener('keydown', event => {
   if (event.key === 'Escape' && chapterDock?.classList.contains('is-open')) {
     event.preventDefault();
@@ -660,6 +801,13 @@ document.addEventListener('keydown', event => {
   const isInteractive = target instanceof HTMLElement &&
     (target.matches('button, a, input, textarea, select') || target.isContentEditable);
   if (activeMemory && document.body.classList.contains('m9-active')) {
+    const handled = app.router.currentScene?.onKeyDown?.(event.key, event);
+    if (handled) {
+      event.preventDefault();
+      return;
+    }
+  }
+  if (activeMemory && document.body.classList.contains('m8-active')) {
     const handled = app.router.currentScene?.onKeyDown?.(event.key);
     if (handled) {
       event.preventDefault();
@@ -688,6 +836,13 @@ document.addEventListener('keydown', event => {
     requestPrevMemory();
   } else if (event.key === 'Escape' && activeMemory) {
     canvas?.focus({ preventScroll: true });
+  }
+});
+
+document.addEventListener('keyup', event => {
+  if (activeMemory && document.body.classList.contains('m9-active')) {
+    const handled = app.router.currentScene?.onKeyUp?.(event.key, event);
+    if (handled) event.preventDefault();
   }
 });
 

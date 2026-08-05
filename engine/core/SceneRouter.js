@@ -132,7 +132,7 @@ export class SceneRouter {
         this.currentScene.onTap(data.x, data.y);
         break;
       case 'pinch':
-        this.currentScene.onPinch(data.scale, data.centerX, data.centerY, data.phase);
+        this.currentScene.onPinch(data.scale, data.centerX, data.centerY, data.phase, data.centerYDelta);
         break;
       case 'longPress':
         if (typeof this.currentScene.onLongPress === 'function') {

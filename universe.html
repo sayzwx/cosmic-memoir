@@ -150,7 +150,7 @@
   <canvas
     id="main-canvas"
     tabindex="0"
-    aria-label="暗物质宇宙网晶体场景。拖动旋转视角，滚轮缩放；W S 前后移动，A D 环绕，Enter 聚焦晶体，Space 扫描空间，Escape 返回总览。最终奇点需要深入缩放才能发现。"
+    aria-label="暗物质宇宙网晶体场景。拖动旋转视角，滚轮缩放；W S 前后移动，A D 环绕，Enter 聚焦晶体；聚焦后按 Space 展开主题照片，Enter 锚定记忆，Escape 返回总览。最终奇点需要深入缩放才能发现。"
   ></canvas>
 
   <div id="ui-overlay">
@@ -193,6 +193,8 @@
       <p id="m8-entity-body" class="m8-spatial__body"></p>
       <p id="m8-status" class="m8-spatial__status" role="status" aria-live="polite">移动视角，将记忆置于准星中央。</p>
     </div>
+    <div id="m8-read-particles" class="m8-spatial__read-particles" aria-hidden="true"></div>
+    <p id="m8-close-hint" class="m8-spatial__close-hint" aria-hidden="true">向下滑动关闭</p>
     <div class="m8-spatial__count" aria-label="晶体探索进度">
       <p id="m8-entity-index" class="m8-spatial__index">晶体 0 / 5</p>
       <div id="m8-progress" class="m8-spatial__progress" aria-hidden="true"></div>
@@ -212,13 +214,21 @@
     <div class="m9-spatial__caption">
       <p id="m9-panel-title" class="m9-spatial__panel-title"></p>
       <p id="m9-panel-body" class="m9-spatial__panel-body"></p>
-      <p id="m9-status" class="m9-spatial__status" role="status" aria-live="polite">滚轮滑动时间轴；对准逆流星体停留 1 秒锁定，点击捕获。</p>
+      <p id="m9-status" class="m9-spatial__status" role="status" aria-live="polite">滚轮滑动时间轴，Shift+滚轮缩放；对准逆流星体停留 1 秒锁定，点击捕获。</p>
     </div>
     <div class="m9-spatial__count" aria-label="光谱残影进度">
       <p class="m9-spatial__count-label">残影</p>
       <div id="m9-remnant-count" class="m9-spatial__remnants" aria-hidden="true"></div>
     </div>
     <p id="m9-peculiar-count" class="m9-spatial__peculiar">本动星体 0 / 8</p>
+    <div class="m9-spatial__zoom" role="group" aria-label="场景缩放">
+      <button id="m9-zoom-in" class="m9-spatial__zoom-btn" type="button" aria-label="放大" title="放大（+）">+</button>
+      <button id="m9-zoom-reset" class="m9-spatial__zoom-btn" type="button" aria-label="重置缩放" title="重置缩放（0）">1:1</button>
+      <button id="m9-zoom-out" class="m9-spatial__zoom-btn" type="button" aria-label="缩小" title="缩小（-）">−</button>
+    </div>
+    <div id="m9-joystick" class="m9-spatial__joystick" aria-hidden="true">
+      <div class="m9-spatial__joystick-knob" aria-hidden="true"></div>
+    </div>
     <ol id="m9-remnant-list" class="m9-spatial__sr-list" aria-label="五段光谱残影"></ol>
   </section>
 

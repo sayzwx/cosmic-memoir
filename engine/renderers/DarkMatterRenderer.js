@@ -23,6 +23,14 @@ const DPR_LIMITS = Object.freeze({ high: 1.5, medium: 1.25, low: 1 });
 const ENTITY_COUNT = 5;
 const FINAL_TYPE = "finalSingularity";
 const clamp01 = (value) => THREE.MathUtils.clamp(Number(value) || 0, 0, 1);
+export const M8_INTERACTION_STATES = Object.freeze({
+  IDLE: "IDLE",
+  FOCUS: "FOCUS",
+  EXPAND: "EXPAND",
+  READ: "READ",
+  CLOSE: "CLOSE",
+});
+const INTERACTION_STATES = M8_INTERACTION_STATES;
 
 export class DarkMatterRenderer extends CelestialRenderer {
   constructor(canvas, data, options = {}) {
@@ -34,6 +42,20 @@ export class DarkMatterRenderer extends CelestialRenderer {
     this.destroyed = false;
     this.completed = false;
     this.phase = "intro";
+    this.interactionState = INTERACTION_STATES.IDLE;
+    this.inputLocked = false;
+    this.stateClock = 0;
+    this.stateStartedAt = performance.now();
+    this._focusPromptSent = false;
+    this._closeDuration = 0.9;
+    this._activeCloseDuration = this._closeDuration;
+    this._lastTapAt = 0;
+    this._lastTapNode = null;
+    this._expandQueued = false;
+    this._environmentFocus = 1;
+    this._environmentFocusTarget = 1;
+    this._environmentFocusApplied = -1;
+    this._environmentMaterials = [];
     this.nodes = [];
     this.nodeById = new Map();
     this.entities = this.nodes;
@@ -89,6 +111,7 @@ export class DarkMatterRenderer extends CelestialRenderer {
     this._applyPixelRatio();
     this._createEnvironment();
     this._createNodes();
+    this._setInteractionState(INTERACTION_STATES.IDLE, { emit: false });
 
     this.cameraRig = new SpatialMemoryCamera(this.camera, {
       target: this.sceneTarget,
@@ -199,10 +222,31 @@ export class DarkMatterRenderer extends CelestialRenderer {
       this.scanWave,
     ];
     for (const module of this.modules) this.scene.add(module.object3D);
+    this._environmentMaterials = [];
+    for (const module of this.modules) {
+      module.object3D?.traverse((object) => {
+        if (object.material?.uniforms) this._environmentMaterials.push(object.material);
+      });
+    }
     this.stars.setReducedMotion(this.reducedMotion);
     this.backdrop.setReducedMotion(this.reducedMotion);
     this.nebulae.setReducedMotion(this.reducedMotion);
     this._syncEnvironmentViewport();
+  }
+
+  _setEnvironmentFocus(value = 1) {
+    const scale = THREE.MathUtils.clamp(Number(value) || 0, 0.15, 1);
+    if (Math.abs(scale - this._environmentFocusApplied) < 0.002) return;
+    this._environmentFocusApplied = scale;
+    for (const material of this._environmentMaterials) {
+      for (const name of ["uOpacity", "uIntensity"]) {
+        const uniform = material.uniforms[name];
+        if (!uniform) continue;
+        material.userData[`m8Base_${name}`] ??= uniform.value;
+        uniform.value = material.userData[`m8Base_${name}`] * scale;
+      }
+    }
+    this.galaxy?.setIntensity?.(scale);
   }
 
   _createNodes() {
@@ -281,6 +325,14 @@ export class DarkMatterRenderer extends CelestialRenderer {
       this.pickTargets.filter((target) => target.visible),
       false,
     );
+    const finalNode = this.nodes.find((node) => node.crystalType === FINAL_TYPE);
+    if (
+      finalNode?.visible &&
+      this.camera.position.distanceTo(finalNode.getWorldPosition(this.scratchPosition)) < 17
+    ) {
+      const finalHit = hits.find((hit) => this._nodeFromHit(hit.object) === finalNode);
+      if (finalHit) return finalNode;
+    }
     for (const hit of hits) {
       const node = this._nodeFromHit(hit.object);
       if (node?.unlocked) return node;
@@ -326,6 +378,7 @@ export class DarkMatterRenderer extends CelestialRenderer {
   }
 
   _clearAim() {
+    if (this.inputLocked) return;
     this.aimedNode?.setFocusIntensity(
       this.aimedNode === this.focusedNode ? 1 : 0,
     );
@@ -338,32 +391,39 @@ export class DarkMatterRenderer extends CelestialRenderer {
   }
 
   _focus(node) {
-    if (!node?.unlocked) return false;
-    if (this.focusedNode && this.focusedNode !== node)
-      this.focusedNode.retract();
+    if (!node?.unlocked || this.interactionState !== INTERACTION_STATES.IDLE)
+      return false;
     this.focusedNode = node;
+    this._expandQueued = false;
     this.focusedCarrier = node;
     this.currentCandidate = node;
     node.setFocused(true);
     if (!node.visited) node.setDiscoveryProgress(1);
-    node.unfold();
+    this._setInteractionState(INTERACTION_STATES.FOCUS);
+    node.setInteractionFocus(true);
+    this.nodes.forEach((item) => {
+      if (item !== node) item.setInteractionFocus(false);
+    });
     this.nodes.forEach((item) => {
       if (item !== node) item.setFocusIntensity(0);
     });
-    this.web.setOpacity(0.28);
-    this.nebulae.setOpacity(0.2);
-    this.galaxy.setIntensity(0.62);
     this.phase = "focus";
-    const offset = node.data.focusOffset || [0, 0, 3.2];
+    const imageHeight = Math.max(
+      2.2,
+      Number(node.data.size?.[1]) || node._size * 1.2,
+    );
+    const focusDistance = THREE.MathUtils.clamp(
+      imageHeight * 1.45,
+      4.2,
+      6.4,
+    );
     this.cameraRig.focus(node.getFocusMetadata({}), {
-      distance: Math.max(2.1, Math.abs(offset[2] || 3.2)),
-      duration: this.reducedMotion ? 0 : 0.6,
+      distance: focusDistance,
+      duration: this.reducedMotion ? 0 : 0.8,
     });
     this._emitFocus(
       node,
-      node.visited
-        ? "已锚定的记忆重新展开。"
-        : "晶体已展开。选择“锚定记忆”将它收入宇宙网。",
+      "相机正在对准晶体。按空格展开记忆。",
     );
     if (!this.firstFocusSent) {
       this.firstFocusSent = true;
@@ -371,6 +431,89 @@ export class DarkMatterRenderer extends CelestialRenderer {
     }
     this._emitTelemetry(true);
     return true;
+  }
+
+  _setInteractionState(next, { emit = true } = {}) {
+    if (!Object.values(INTERACTION_STATES).includes(next)) return false;
+    this.interactionState = next;
+    this.inputLocked = [
+      INTERACTION_STATES.FOCUS,
+      INTERACTION_STATES.EXPAND,
+      INTERACTION_STATES.CLOSE,
+    ].includes(next);
+    this.stateClock = 0;
+    this.stateStartedAt = performance.now();
+    this._focusPromptSent = false;
+    this._environmentFocusTarget =
+      next === INTERACTION_STATES.IDLE ? 1 : 0.15;
+    if (emit) {
+      window.dispatchEvent(
+        new CustomEvent("darkMatterStateChange", {
+          detail: {
+            ...this._nodeDetail(),
+            interactionState: next,
+            inputLocked: this.inputLocked,
+            memoryId: this.memoryId,
+            title: this.focusedNode?.data.title || "",
+            body: this.focusedNode?.data.unfoldText || this.focusedNode?.data.body || "",
+            caption: this.focusedNode?.data.caption || "",
+          },
+        }),
+      );
+      this._emitTelemetry(true);
+    }
+    return true;
+  }
+
+  _beginExpand() {
+    if (!this.focusedNode || this.interactionState !== INTERACTION_STATES.FOCUS)
+      return false;
+    if (
+      !this.reducedMotion &&
+      this.cameraRig?.state !== SPATIAL_CAMERA_STATES.FOCUSED
+    ) {
+      this._expandQueued = true;
+      return true;
+    }
+    this.focusedNode.replayUnfold();
+    this._expandQueued = false;
+    this._setInteractionState(INTERACTION_STATES.EXPAND);
+    this._emitFocus(this.focusedNode, "记忆正在展开……");
+    return true;
+  }
+
+  _beginClose() {
+    if (
+      !this.focusedNode ||
+      this.interactionState === INTERACTION_STATES.IDLE ||
+      this.interactionState === INTERACTION_STATES.CLOSE
+    )
+      return false;
+    const closingFrom = this.interactionState;
+    this._setInteractionState(INTERACTION_STATES.CLOSE);
+    const reverseDuration =
+      closingFrom === INTERACTION_STATES.EXPAND
+        ? Math.min(0.6, Math.max(0.16, this.focusedNode.unfoldVisual / 1.35))
+        : this._closeDuration;
+    this._activeCloseDuration = reverseDuration;
+    this.focusedNode.retract(0, reverseDuration);
+    this.cameraRig?.returnToOverview(
+      this.reducedMotion ? 0 : Math.min(0.8, reverseDuration),
+    );
+    this._emitFocus(this.focusedNode, "记忆正在收回……");
+    return true;
+  }
+
+  _completeClose() {
+    this.focusedNode?.setFocused(false).setInteractionFocus(true);
+    this.nodes.forEach((node) => node.setInteractionFocus(true));
+    this.focusedNode = null;
+    this.focusedCarrier = null;
+    this._expandQueued = false;
+    this._activeCloseDuration = this._closeDuration;
+    this.phase = this.completed ? "tableau" : "overview";
+    this._setInteractionState(INTERACTION_STATES.IDLE);
+    this._emitFocus(null, "继续巡航宇宙网。");
   }
 
   _anchorFocused(trigger = "anchor") {
@@ -421,6 +564,15 @@ export class DarkMatterRenderer extends CelestialRenderer {
     if (this.completed) return;
     this.completed = true;
     this.phase = "tableau";
+    this.focusedNode?.setFocused(false);
+    this.nodes.forEach((item) => item.setInteractionFocus(true));
+    this.focusedNode = null;
+    this.focusedCarrier = null;
+    this._expandQueued = false;
+    this._environmentFocus = 1;
+    this._environmentFocusTarget = 1;
+    this._setInteractionState(INTERACTION_STATES.IDLE);
+    this._setEnvironmentFocus(1);
     this.web.setResonance(1);
     this.nodes.forEach((item) => item.setFocusIntensity(1));
     this.cameraRig.tableau(this.sceneTarget, 17, this.reducedMotion ? 0 : 0.8);
@@ -450,6 +602,10 @@ export class DarkMatterRenderer extends CelestialRenderer {
         this.cameraRig.state === SPATIAL_CAMERA_STATES.OVERVIEW)
     )
       return false;
+    if (this.interactionState !== INTERACTION_STATES.IDLE) {
+      this._beginClose();
+      return true;
+    }
     this.focusedNode?.retract().setFocused(false);
     if (!this.cameraRig.returnToOverview(this.reducedMotion ? 0 : 0.7)) {
       this.cameraRig.overview(
@@ -485,6 +641,10 @@ export class DarkMatterRenderer extends CelestialRenderer {
       canCapture: node?.state === MEMORY_CARRIER_STATES.REVEALED,
       aimed: node === this.aimedNode,
       accent: node?.data.energyColor || node?.data.accent || null,
+      photoExpanded: Boolean(node && node.unfoldVisual > 0.001),
+      interactionState:
+        node === this.focusedNode ? this.interactionState : INTERACTION_STATES.IDLE,
+      inputLocked: this.inputLocked,
     };
   }
 
@@ -548,7 +708,15 @@ export class DarkMatterRenderer extends CelestialRenderer {
 
   _status() {
     if (this.completed) return "五段记忆已锚定，暗物质轮廓完整显形。";
-    if (this.focusedNode) return "晶体已展开，等待锚定。";
+    if (this.interactionState === INTERACTION_STATES.FOCUS)
+      return "相机正在对准晶体。按空格展开记忆。";
+    if (this.interactionState === INTERACTION_STATES.EXPAND)
+      return "记忆正在展开……";
+    if (this.interactionState === INTERACTION_STATES.READ)
+      return "照片已展开。按 Enter 锚定，按 Esc 收回。";
+    if (this.interactionState === INTERACTION_STATES.CLOSE)
+      return "记忆正在收回……";
+    if (this.focusedNode) return "晶体已聚焦。";
     if (this.scanStrength > 0) return "暗物质扫描波正在穿过宇宙网。";
     return `记忆晶体 ${this.visitedIds.size} / ${this.nodes.length}`;
   }
@@ -574,6 +742,10 @@ export class DarkMatterRenderer extends CelestialRenderer {
       ...this._nodeDetail(),
       sceneType: "darkMatter",
       phase: this.phase,
+      interactionState: this.interactionState,
+      expandProgress: this.focusedNode?.unfoldVisual || 0,
+      canRead: this.interactionState === INTERACTION_STATES.READ,
+      inputLocked: this.inputLocked,
       explorationProgress: progress,
       focusedEntityId: this.focusedNode?.memoryId || null,
       aimedEntityId: this.aimedNode?.memoryId || null,
@@ -604,8 +776,36 @@ export class DarkMatterRenderer extends CelestialRenderer {
 
   onTap(x, y) {
     const node = this._pick(x, y);
-    if (node) return this._focus(node);
-    if (this.focusedNode) return this._returnOverview();
+    const now = performance.now();
+    if (
+      this.interactionState === INTERACTION_STATES.FOCUS &&
+      this.mobile &&
+      now - this._lastTapAt < 360
+    ) {
+      this._lastTapAt = now;
+      if (this._beginExpand()) return true;
+      this._expandQueued = true;
+      return true;
+    }
+    if (this.interactionState === INTERACTION_STATES.CLOSE) return true;
+    if (
+      this.interactionState === INTERACTION_STATES.FOCUS ||
+      this.interactionState === INTERACTION_STATES.EXPAND
+    )
+      return true;
+    if (node && this.interactionState === INTERACTION_STATES.IDLE) {
+      const doubleTap =
+        this._lastTapNode === node && now - this._lastTapAt < 360;
+      this._lastTapNode = node;
+      this._lastTapAt = now;
+      if (doubleTap && this.mobile) {
+        this._focus(node);
+        this._beginExpand();
+        return true;
+      }
+      return this._focus(node);
+    }
+    if (this.interactionState === INTERACTION_STATES.READ) return this._beginClose();
     return false;
   }
 
@@ -613,10 +813,20 @@ export class DarkMatterRenderer extends CelestialRenderer {
     return duration >= 1800 ? this._scan("long-press") : false;
   }
   onDragStart() {
-    if (this.focusedNode) this._returnOverview();
+    if (this.inputLocked) return true;
+    if (this.interactionState === INTERACTION_STATES.READ) {
+      this._gestureStartY = null;
+      return true;
+    }
     return this.cameraRig?.onDragStart() || false;
   }
-  onDrag(deltaX, deltaY) {
+  onDrag(deltaX, deltaY, startX, startY, currentX, currentY) {
+    if (this.interactionState === INTERACTION_STATES.READ) {
+      this._gestureStartY ??= startY ?? currentY;
+      if ((currentY ?? 0) - this._gestureStartY > 64) this._beginClose();
+      return true;
+    }
+    if (this.inputLocked) return true;
     const changed = this.cameraRig?.onDrag(deltaX, deltaY) || false;
     if (changed) this.phase = "overview";
     return changed;
@@ -626,7 +836,8 @@ export class DarkMatterRenderer extends CelestialRenderer {
   }
 
   onScroll(deltaY) {
-    if (this.focusedNode) this._returnOverview();
+    if (this.inputLocked) return true;
+    if (this.interactionState === INTERACTION_STATES.READ) return true;
     const changed = this.cameraRig?.onScroll(deltaY) || false;
     this.phase = this.completed ? "tableau" : "overview";
     this._emitTelemetry();
@@ -634,6 +845,9 @@ export class DarkMatterRenderer extends CelestialRenderer {
   }
 
   onPinch(scale, _centerX, _centerY, phase = "move") {
+    if (this.interactionState === INTERACTION_STATES.READ && phase === "move" && scale < 0.92)
+      return this._beginClose();
+    if (this.inputLocked) return true;
     if (this.focusedNode) this._returnOverview();
     if (phase === "start" || !this.pinchBaseDistance)
       this.pinchBaseDistance = this.cameraRig?.targetDistance || 22;
@@ -652,8 +866,15 @@ export class DarkMatterRenderer extends CelestialRenderer {
   }
 
   onKeyDown(key) {
-    if (key === "Escape") return this._returnOverview();
-    if (key === " " || key === "Spacebar") return this._scan("keyboard");
+    if (key === "Escape") return this._beginClose();
+    if (key === " " || key === "Spacebar") {
+      if (this.interactionState === INTERACTION_STATES.FOCUS)
+        return this._beginExpand() || true;
+      if (this.inputLocked || this.interactionState === INTERACTION_STATES.READ)
+        return true;
+      return this._scan("keyboard");
+    }
+    if (this.inputLocked) return true;
     if (key === "Tab") {
       const available = this.nodes.filter(
         (node) => node.visible && !node.visited,
@@ -665,7 +886,9 @@ export class DarkMatterRenderer extends CelestialRenderer {
     }
     if (key === "Enter")
       return this.focusedNode
-        ? this._anchorFocused("keyboard")
+        ? this.interactionState === INTERACTION_STATES.READ
+          ? this._anchorFocused("keyboard")
+          : true
         : this._focus(this.aimedNode || this.currentCandidate);
     const dolly =
       key === "w" || key === "W" || key === "ArrowUp"
@@ -696,6 +919,15 @@ export class DarkMatterRenderer extends CelestialRenderer {
 
   update(deltaTime, elapsedTime) {
     const dt = Math.min(Math.max(deltaTime || 0, 0), 0.05);
+    this.stateClock = Math.max(
+      0,
+      (performance.now() - this.stateStartedAt) / 1000,
+    );
+    this._environmentFocus +=
+      (this._environmentFocusTarget - this._environmentFocus) *
+      Math.min(1, dt * 4.8);
+    const environmentScale = 0.15 + this._environmentFocus * 0.85;
+    this._setEnvironmentFocus(environmentScale);
     this.cameraRig?.update(dt);
     this.stars?.update(dt, elapsedTime);
     this.backdrop?.update(dt, elapsedTime);
@@ -705,6 +937,43 @@ export class DarkMatterRenderer extends CelestialRenderer {
     this.scanWave?.update(dt);
     for (const node of this.nodes)
       node.update(dt, { camera: this.camera, elapsed: elapsedTime });
+
+    if (
+      this.interactionState === INTERACTION_STATES.FOCUS &&
+      this.cameraRig?.state === SPATIAL_CAMERA_STATES.FOCUSED &&
+      this.stateClock > 0.05 &&
+      !this._focusPromptSent
+    ) {
+      this._emitFocus(this.focusedNode, "相机已锁定。按空格展开记忆。");
+      this._focusPromptSent = true;
+    }
+    if (
+      this.interactionState === INTERACTION_STATES.FOCUS &&
+      this._expandQueued &&
+      this.cameraRig?.state === SPATIAL_CAMERA_STATES.FOCUSED
+    ) {
+      this._beginExpand();
+    }
+    if (
+      this.interactionState === INTERACTION_STATES.EXPAND &&
+      (this.focusedNode?.unfoldVisual >= 0.999 ||
+        this.stateClock >= (this.focusedNode?._unfoldDuration || 0.72) + 0.08)
+    ) {
+      this.focusedNode?.completeUnfold();
+      this._setInteractionState(INTERACTION_STATES.READ);
+      this._emitFocus(
+        this.focusedNode,
+        "照片已清晰显现。按 Enter 锚定记忆，按 Esc 收回。",
+      );
+    }
+    if (
+      this.interactionState === INTERACTION_STATES.CLOSE &&
+      this.stateClock >= this._activeCloseDuration &&
+      this.cameraRig?.state === SPATIAL_CAMERA_STATES.OVERVIEW
+    ) {
+      this.focusedNode?.completeRetract();
+      this._completeClose();
+    }
 
     this.scanStrength = Math.max(0, this.scanStrength - dt * 0.72);
     if (!this.scanStrength && !this.aimedNode && !this.completed) {

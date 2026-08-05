@@ -31,12 +31,13 @@ const FLOW_VERTEX = `
   attribute vec2 aUZ;
   attribute float aTailFactor;
   attribute vec3 aDir;
+  attribute float aDist;
   varying vec2 vUZ;
   varying float vTail;
   void main() {
     vUZ = aUZ;
     vTail = aTailFactor;
-    vec3 offset = aDir * aTailFactor * (3.0 + vUZ.y * 9.0);
+    vec3 offset = aDir * aTailFactor * (3.0 + aDist * 0.05);
     gl_Position = projectionMatrix * modelViewMatrix * vec4(position + offset, 1.0);
   }
 `;
@@ -109,6 +110,7 @@ export function createHubbleFlow(options = {}) {
   const linePositions = new Float32Array(count * 6);
   const speeds = new Float32Array(count);
   const lens = new Float32Array(count);
+  const dists = new Float32Array(count);
 
   for (let i = 0; i < count; i++) {
     const x0 = (Math.random() * 2 - 1) * extentX * 0.92 + axisCenter;
@@ -134,6 +136,7 @@ export function createHubbleFlow(options = {}) {
     uz[i * 2 + 1] = z;
     speeds[i] = (0.4 + z * 1.5) * (0.5 + Math.random() * 0.7);
     lens[i] = len;
+    dists[i] = Math.hypot(x0, positions[i * 3 + 1], positions[i * 3 + 2]);
     tailFactors[i * 2] = 0;
     tailFactors[i * 2 + 1] = 1;
     linePositions[i * 6] = positions[i * 3];
@@ -171,6 +174,7 @@ export function createHubbleFlow(options = {}) {
   lineGeometry.setAttribute('aUZ', new THREE.BufferAttribute(uz, 2));
   lineGeometry.setAttribute('aTailFactor', new THREE.BufferAttribute(tailFactors, 1));
   lineGeometry.setAttribute('aDir', new THREE.BufferAttribute(directions, 3));
+  lineGeometry.setAttribute('aDist', new THREE.BufferAttribute(dists, 1));
   lineGeometry.setAttribute('aSpeed', new THREE.BufferAttribute(speeds, 1));
 
   const lineMaterial = new THREE.ShaderMaterial({

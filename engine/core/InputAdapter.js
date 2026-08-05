@@ -196,10 +196,12 @@ export class InputAdapter {
           this.state.isDragging = false;
           this.state.hasDragged = false;
           this.state.pinchStartDist = this.getPinchDistance(e.touches);
+          this.state.pinchCenterY = (e.touches[0].clientY + e.touches[1].clientY) / 2;
           this.emit('pinch', {
             scale: 1,
             centerX: (e.touches[0].clientX + e.touches[1].clientX) / 2,
             centerY: (e.touches[0].clientY + e.touches[1].clientY) / 2,
+            centerYDelta: 0,
             phase: 'start'
           });
         }
@@ -269,8 +271,12 @@ export class InputAdapter {
             : 1;
           const centerX = (e.touches[0].clientX + e.touches[1].clientX) / 2;
           const centerY = (e.touches[0].clientY + e.touches[1].clientY) / 2;
+          const centerYDelta = this.state.pinchCenterY !== undefined
+            ? centerY - this.state.pinchCenterY
+            : 0;
+          this.state.pinchCenterY = centerY;
 
-          this.emit('pinch', { scale, centerX, centerY, phase: 'move' });
+          this.emit('pinch', { scale, centerX, centerY, centerYDelta, phase: 'move' });
         }
         break;
       }
@@ -296,9 +302,10 @@ export class InputAdapter {
 
         if (e.touches.length < 2) {
           if (this.state.pinchStartDist > 0) {
-            this.emit('pinch', { scale: 1, centerX: 0, centerY: 0, phase: 'end' });
+            this.emit('pinch', { scale: 1, centerX: 0, centerY: 0, centerYDelta: 0, phase: 'end' });
           }
           this.state.pinchStartDist = 0;
+          this.state.pinchCenterY = undefined;
         }
         break;
       }
@@ -316,7 +323,7 @@ export class InputAdapter {
         }
 
         if (this.state.pinchStartDist > 0) {
-          this.emit('pinch', { scale: 1, centerX: 0, centerY: 0, phase: 'end' });
+          this.emit('pinch', { scale: 1, centerX: 0, centerY: 0, centerYDelta: 0, phase: 'end' });
         }
         this.resetTouchState();
         break;
