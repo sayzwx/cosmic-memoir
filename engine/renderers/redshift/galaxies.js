@@ -48,9 +48,10 @@ const GALAXY_FRAGMENT = `
   varying vec3 vColor;
   void main() {
     vec4 sprite = texture2D(uSprite, gl_PointCoord);
-    float pulse = 1.0;
-    if (vHII > 0.5) {
-      pulse = 1.0 + 0.55 * pow(max(0.0, sin(uTime * (6.28318 / 4.0) + vPhase * 6.28318)), 3.0);
+    float phase = uTime * (6.28318 / 4.0) + vPhase * 6.28318;
+    float pulse = 1.0 + 0.55 * pow(max(0.0, sin(phase)), 3.0);
+    if (vHII < 0.5) {
+      pulse = 1.0 + 0.16 * pow(max(0.0, sin(phase + 0.9)), 5.0);
     }
     float alpha = sprite.a * pulse;
     if (alpha < 0.01) discard;
@@ -111,7 +112,7 @@ function createGalaxyPoints(count, scale, tilt, params = {}) {
 
     const isHII = u > 0.42 && Math.random() < 0.3;
     hii[i] = isHII ? 1 : 0;
-    phases[i] = Math.random();
+    phases[i] = (u * 2.4 + arm * 0.7) % 1;
 
     sizes[i] = (isHII ? 2.6 : 1.6) + Math.random() * 1.8;
 
@@ -124,9 +125,6 @@ function createGalaxyPoints(count, scale, tilt, params = {}) {
     baseRadii[i] = r;
     baseAngles[i] = theta;
   }
-
-  const corePositions = new Float32Array(3);
-  const coreColorArr = [coreColor.r, coreColor.g, coreColor.b];
 
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
@@ -153,7 +151,7 @@ function createGalaxyPoints(count, scale, tilt, params = {}) {
   const points = new THREE.Points(geometry, material);
   points.rotation.x = tilt;
 
-  return { points, positions, baseRadii, baseAngles, count, scale, geometry, material, sprite, corePositions, coreColorArr, params };
+  return { points, positions, baseRadii, baseAngles, count, scale, geometry, material, sprite, params };
 }
 
 function createTideStream(count, scale, params = {}) {
@@ -161,18 +159,29 @@ function createTideStream(count, scale, params = {}) {
   const sizes = new Float32Array(count);
   const colors = new Float32Array(count * 3);
 
+  const state = {
+    radii: new Float32Array(count),
+    angles: new Float32Array(count),
+    speeds: new Float32Array(count),
+    radii0: new Float32Array(count)
+  };
+
   const c = new THREE.Color(0.62, 0.82, 1.0);
   for (let i = 0; i < count; i++) {
     const u = Math.pow(Math.random(), 0.7);
-    const r = (0.2 + u * 0.8) * scale;
-    const theta = (Math.random() - 0.5) * 1.6;
-    positions[i * 3] = Math.cos(theta) * r;
+    const r0 = (0.9 + u * 2.2) * scale;
+    const theta = (Math.random() - 0.5) * 2.4;
+    positions[i * 3] = Math.cos(theta) * r0;
     positions[i * 3 + 1] = (Math.random() - 0.5) * 0.05 * scale;
-    positions[i * 3 + 2] = Math.sin(theta) * r;
-    sizes[i] = 1.4 + Math.random() * 1.6;
+    positions[i * 3 + 2] = Math.sin(theta) * r0;
+    sizes[i] = 1.1 + Math.random() * 1.3;
     colors[i * 3] = c.r * (0.5 + u * 0.5);
     colors[i * 3 + 1] = c.g * (0.5 + u * 0.5);
     colors[i * 3 + 2] = c.b;
+    state.radii[i] = r0;
+    state.angles[i] = theta;
+    state.radii0[i] = r0;
+    state.speeds[i] = (0.25 + Math.random() * 0.5) * (1 / Math.pow(Math.max(0.35, u), 1.5));
   }
 
   const geometry = new THREE.BufferGeometry();
@@ -195,13 +204,34 @@ function createTideStream(count, scale, params = {}) {
   if (!sprite) material.fragmentShader = material.fragmentShader.replace('texture2D(uSprite, gl_PointCoord)', 'vec4(1.0)');
 
   const points = new THREE.Points(geometry, material);
-  return { points, positions, count, scale, geometry, material, sprite };
+
+  const update = (dt, elapsedTime) => {
+    const pos = geometry.attributes.position;
+    for (let i = 0; i < count; i++) {
+      state.angles[i] += state.speeds[i] * dt;
+      state.radii[i] -= state.speeds[i] * 2.2 * dt;
+      let r = state.radii[i];
+      let a = state.angles[i];
+      if (r < scale * 0.14) {
+        r = state.radii0[i] * (0.9 + Math.random() * 0.25);
+        a = (Math.random() - 0.5) * 2.6;
+        state.radii[i] = r;
+        state.angles[i] = a;
+      }
+      const sway = Math.sin(elapsedTime * 0.6 + i * 0.13) * 4;
+      pos.setXYZ(i, Math.cos(a) * r, sway - 8, Math.sin(a) * r * 0.62);
+    }
+    pos.needsUpdate = true;
+  };
+
+  return { points, count, scale, geometry, material, sprite, update };
 }
 
 export function createGalaxies(options = {}) {
   const reducedMotion = Boolean(options.reducedMotion);
   const pixelRatio = options.pixelRatio || 1;
   const extentX = options.extentX || 700;
+  const tideCount = options.tideCount || 6000;
 
   const object3D = new THREE.Group();
   const disposables = [];
@@ -224,10 +254,9 @@ export function createGalaxies(options = {}) {
     if (galaxy.sprite) disposables.push(galaxy.sprite);
   }
 
-  const tideDef = { x: -extentX * 0.35, y: -60, z: -680, scale: 70, count: 180 };
+  const tideDef = { x: -extentX * 0.35, y: -60, z: -680, scale: 70, count: tideCount };
   const tide = createTideStream(tideDef.count, tideDef.scale, tideDef);
   tide.points.position.set(tideDef.x, tideDef.y, tideDef.z);
-  tide.tearPhase = 0;
   object3D.add(tide.points);
   tides.push(tide);
   disposables.push(tide.geometry, tide.material);
@@ -241,10 +270,9 @@ export function createGalaxies(options = {}) {
       for (const t of tides) t.material.uniforms.uPixelRatio.value = ratio;
     },
     update(deltaTime, elapsedTime) {
-      const dt = Math.min(Math.max(deltaTime || 0, 0), 0.1);
+      const dt = Math.min(Math.max(deltaTime || 0, -0.1), 0.1);
       for (const g of galaxies) {
         g.material.uniforms.uTime.value = elapsedTime;
-        if (reducedMotion) continue;
         const spin = (dt * TAU) / g.rotationPeriod;
         g.rotAngle += spin;
         const pos = g.geometry.attributes.position;
@@ -256,20 +284,10 @@ export function createGalaxies(options = {}) {
         pos.needsUpdate = true;
       }
       for (const t of tides) {
-        if (reducedMotion) continue;
-        t.tearPhase += dt * 0.06;
-        const tear = Math.sin(t.tearPhase) * 0.5 + 0.5;
-        const pos = t.geometry.attributes.position;
-        for (let i = 0; i < t.count; i++) {
-          const x = pos.getX(i);
-          const z = pos.getZ(i);
-          const pull = x * 0.35 * tear;
-          pos.setXYZ(i, x + pull, pos.getY(i) - tear * 12, z + pull * 0.4);
-        }
-        pos.needsUpdate = true;
+        t.update(dt, elapsedTime);
       }
     },
-    setReducedMotion(value) {},
+    setReducedMotion() {},
     dispose() {
       for (let i = 0; i < disposables.length; i++) disposables[i].dispose();
       disposables.length = 0;

@@ -67,6 +67,9 @@ export class RedshiftRenderer extends CelestialRenderer {
     this._tick = 0;
     this.orbitTarget = new THREE.Vector3(0, -40, 0);
     this._swimEmitAt = 0;
+    this.timeWarp = 0;
+    this._warpTarget = 0;
+    this.animTime = 0;
   }
 
   async _loadShader(name) {
@@ -113,6 +116,7 @@ export class RedshiftRenderer extends CelestialRenderer {
       extentY: 420,
       extentZ: 420,
       pixelRatio: this.renderer.getPixelRatio(),
+      reducedMotion: false,
       commonPrefix
     });
     this.peculiar = createPeculiarField({
@@ -120,7 +124,7 @@ export class RedshiftRenderer extends CelestialRenderer {
       extentX: EXTENT_X,
       extentY: 260,
       extentZ: 260,
-      reducedMotion: this.reducedMotion
+      reducedMotion: false
     });
     this.axis = createTimeAxis({
       extentX: EXTENT_X,
@@ -170,6 +174,7 @@ export class RedshiftRenderer extends CelestialRenderer {
     this.galaxies = createGalaxies({
       extentX: EXTENT_X,
       reducedMotion: this.reducedMotion,
+      tideCount: this.budget.tideParticles,
       pixelRatio: this.renderer.getPixelRatio()
     });
 
@@ -178,8 +183,8 @@ export class RedshiftRenderer extends CelestialRenderer {
     this.stars.setReducedMotion(this.reducedMotion);
     this.stars.reveal();
     this.lightCone.setReducedMotion(this.reducedMotion);
-    this.flow.setReducedMotion(this.reducedMotion);
-    this.peculiar.setReducedMotion(this.reducedMotion);
+    this.flow.setReducedMotion(false);
+    this.peculiar.setReducedMotion(false);
     this.pillars.setReducedMotion(this.reducedMotion);
     this.galaxies.setReducedMotion(this.reducedMotion);
 
@@ -469,6 +474,10 @@ export class RedshiftRenderer extends CelestialRenderer {
 
   _setAxisT(value, immediate = false) {
     const next = clamp01(value);
+    const delta = next - this.targetAxisT;
+    if (Math.abs(delta) > 0.0004 && Math.abs(delta) < 0.3) {
+      this._warpTarget = Math.max(-3, Math.min(3, this._warpTarget + delta * 26));
+    }
     if (immediate) this.axisT = next;
     this.targetAxisT = next;
     this._emitAxis();
@@ -823,22 +832,29 @@ export class RedshiftRenderer extends CelestialRenderer {
     const css = spectrumCss(this.axisT);
     this.axis.setLabel(label, css);
 
+    this._warpTarget *= Math.exp(-dt * 1.6);
+    this.timeWarp += (this._warpTarget - this.timeWarp) * (1 - Math.exp(-dt * 5));
+    if (Math.abs(this.timeWarp) < 0.004 && Math.abs(this._warpTarget) < 0.004) this.timeWarp = 0;
+    const timeScale = 1 + this.timeWarp;
+    const dtW = dt * timeScale;
+    this.animTime += dtW;
+
     this.cameraRig?.update(dt);
     this._updateClipPlanes();
     this._applySwim(dt);
-    this.stars?.update(dt, elapsedTime);
-    this.lightCone?.update(dt, elapsedTime);
-    this.flow?.update(dt);
+    this.stars?.update(dtW, this.animTime);
+    this.lightCone?.update(dtW, this.animTime);
+    this.flow?.update(dtW);
     this.peculiar?.update(dt, elapsedTime, {
       axisT: this.axisT,
       peculiarVelocity: this.rsParams.peculiarVelocity || 0.3,
       capturePoint: this._effectiveCapturePoint()
     });
-    this.axis?.update(dt, elapsedTime);
-    this.remnants?.update(dt, elapsedTime);
-    this.beacons?.update(dt, elapsedTime, this.camera);
-    this.pillars?.update(dt, elapsedTime);
-    this.galaxies?.update(dt, elapsedTime);
+    this.axis?.update(dtW, this.animTime);
+    this.remnants?.update(dtW, this.animTime);
+    this.beacons?.update(dtW, this.animTime, this.camera);
+    this.pillars?.update(dtW, this.animTime);
+    this.galaxies?.update(dtW, this.animTime);
     this._checkTerminalAwakening();
     this._applySingularityFalloff(dt);
 

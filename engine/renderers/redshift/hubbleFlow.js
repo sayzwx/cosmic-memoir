@@ -210,7 +210,7 @@ export function createHubbleFlow(options = {}) {
     },
     update(deltaTime) {
       if (reduced || !deltaTime) return;
-      const dt = Math.min(Math.max(deltaTime, 0), 0.05) * timeScale;
+      const dt = Math.min(Math.max(deltaTime, -0.05), 0.05) * timeScale;
       for (let i = 0; i < count; i++) {
         const i3 = i * 3;
         let u = uz[i * 2] + speeds[i] * dt * 0.004;
