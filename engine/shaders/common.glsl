@@ -97,6 +97,30 @@ vec3 cm_eraColor(float t, vec2 uv, float uTime) {
     return color;
 }
 
+vec3 cm_webPalette(float t) {
+    vec3 stops[6];
+    stops[0] = vec3(1.00, 0.62, 0.18);
+    stops[1] = vec3(1.00, 0.80, 0.34);
+    stops[2] = vec3(0.98, 0.46, 0.42);
+    stops[3] = vec3(0.72, 0.34, 0.72);
+    stops[4] = vec3(0.26, 0.24, 0.62);
+    stops[5] = vec3(0.03, 0.03, 0.07);
+    float x = clamp(t, 0.0, 1.0) * 5.0;
+    int i = int(floor(x));
+    i = clamp(i, 0, 4);
+    float u = fract(x);
+    return mix(stops[i], stops[i + 1], u);
+}
+
+vec3 cm_redshiftPalette(float z) {
+    vec3 blueWhite = vec3(0.72, 0.86, 1.00);
+    vec3 gold = vec3(1.00, 0.78, 0.36);
+    vec3 deepRed = vec3(0.78, 0.20, 0.16);
+    float a = smoothstep(0.0, 0.5, z);
+    float b = smoothstep(0.5, 2.4, z);
+    return mix(mix(blueWhite, gold, a), deepRed, b);
+}
+
 vec3 cm_spectralDispersion(vec2 p) {
     float blueEnd = smoothstep(0.5, 0.06, p.y);
     float redEnd = smoothstep(-0.5, -0.06, -p.y);

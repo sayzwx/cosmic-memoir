@@ -177,7 +177,7 @@ body.m8-active #nav-bar { opacity: 0; visibility: hidden; pointer-events: none; 
 }
 
 .m9-spatial.is-active { opacity: 1; visibility: visible; }
-.m9-spatial button { font: inherit; }
+.m9-spatial button { font: inherit; pointer-events: auto; }
 .m9-spatial button:focus-visible { outline: 2px solid var(--m9-accent); outline-offset: 4px; }
 
 .m9-spatial__spectrum {
@@ -306,6 +306,7 @@ body.m8-active #nav-bar { opacity: 0; visibility: hidden; pointer-events: none; 
   display: none;
   touch-action: none;
   user-select: none;
+  pointer-events: auto;
 }
 .m9-spatial__joystick.is-visible { display: block; }
 .m9-spatial__joystick-knob {

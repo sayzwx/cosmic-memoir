@@ -4,7 +4,7 @@ const RendererRegistry = {
     return DarkMatterRenderer;
   },
   redshift: async () => {
-    const { RedshiftRenderer } = await import('../renderers/RedshiftRenderer.js?v=m9-1');
+    const { RedshiftRenderer } = await import('../renderers/RedshiftRenderer.js?v=m9-cosmicweb-3');
     return RedshiftRenderer;
   },
   eventHorizon: async () => {

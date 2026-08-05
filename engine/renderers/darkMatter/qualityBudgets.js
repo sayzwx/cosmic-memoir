@@ -3,19 +3,19 @@ export const QUALITY_BUDGETS = Object.freeze({
     stars: 14000, dust: 5000, galaxy: 16000, webSegments: 900, webFlowPoints: 96,
     nebulaSegments: 72, nebulaClusters: 5, planetSegments: 64,
     coreParticles: 9000, ringParticles: 1200, webParticles: 900, optionalEffects: true,
-    coneSlices: 96, flowStars: 3000, peculiarBodies: 8, trailSegments: 24, pillarCount: 5, tideParticles: 20000
+    webFilaments: 22, filamentSegments: 168, recessionGalaxies: 520
   }),
   medium: Object.freeze({
     stars: 9000, dust: 2500, galaxy: 10000, webSegments: 560, webFlowPoints: 72,
     nebulaSegments: 56, nebulaClusters: 4, planetSegments: 48,
     coreParticles: 5600, ringParticles: 720, webParticles: 560, optionalEffects: true,
-    coneSlices: 56, flowStars: 1800, peculiarBodies: 6, trailSegments: 16, pillarCount: 4, tideParticles: 8000
+    webFilaments: 18, filamentSegments: 132, recessionGalaxies: 360
   }),
   low: Object.freeze({
     stars: 4000, dust: 800, galaxy: 4800, webSegments: 260, webFlowPoints: 40,
     nebulaSegments: 36, nebulaClusters: 3, planetSegments: 32,
     coreParticles: 2600, ringParticles: 320, webParticles: 260, optionalEffects: false,
-    coneSlices: 28, flowStars: 800, peculiarBodies: 5, trailSegments: 8, pillarCount: 3, tideParticles: 3000
+    webFilaments: 12, filamentSegments: 84, recessionGalaxies: 200
   })
 });
 
@@ -32,12 +32,9 @@ export const MOBILE_CAP = Object.freeze({
   ringParticles: 480,
   webParticles: 360,
   optionalEffects: false,
-  coneSlices: 40,
-  flowStars: 1000,
-  peculiarBodies: 5,
-  trailSegments: 10,
-  pillarCount: 3,
-  tideParticles: 3000
+  webFilaments: 12,
+  filamentSegments: 84,
+  recessionGalaxies: 200
 });
 
 export function normalizeQuality(value = 'high') {
@@ -63,12 +60,9 @@ export function getQualityBudget(value = 'high', mobile = false) {
     ringParticles: mobile ? Math.min(source.ringParticles, MOBILE_CAP.ringParticles) : source.ringParticles,
     webParticles: mobile ? Math.min(source.webParticles, MOBILE_CAP.webParticles) : source.webParticles,
     optionalEffects: mobile ? MOBILE_CAP.optionalEffects : source.optionalEffects,
-    coneSlices: mobile ? Math.min(source.coneSlices, MOBILE_CAP.coneSlices) : source.coneSlices,
-    flowStars: mobile ? Math.min(source.flowStars, MOBILE_CAP.flowStars) : source.flowStars,
-    peculiarBodies: mobile ? Math.min(source.peculiarBodies, MOBILE_CAP.peculiarBodies) : source.peculiarBodies,
-    trailSegments: mobile ? Math.min(source.trailSegments, MOBILE_CAP.trailSegments) : source.trailSegments,
-    pillarCount: mobile ? Math.min(source.pillarCount, MOBILE_CAP.pillarCount) : source.pillarCount,
-    tideParticles: mobile ? Math.min(source.tideParticles, MOBILE_CAP.tideParticles) : source.tideParticles
+    webFilaments: mobile ? Math.min(source.webFilaments, MOBILE_CAP.webFilaments) : source.webFilaments,
+    filamentSegments: mobile ? Math.min(source.filamentSegments, MOBILE_CAP.filamentSegments) : source.filamentSegments,
+    recessionGalaxies: mobile ? Math.min(source.recessionGalaxies, MOBILE_CAP.recessionGalaxies) : source.recessionGalaxies
   };
 }
 

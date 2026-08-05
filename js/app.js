@@ -314,7 +314,7 @@ function resetM9(memory) {
   }
   if (m9PanelTitle) m9PanelTitle.textContent = '';
   if (m9PanelBody) m9PanelBody.textContent = '';
-  if (m9Age) m9Age.textContent = '现在 · 138 亿岁';
+  if (m9Age) m9Age.textContent = '蓝移之侧 · 近场星群';
   setM9Focus(false);
 }
 
@@ -663,7 +663,7 @@ window.addEventListener('redshiftReady', event => {
     m9PeculiarTotal = Number(detail.peculiarCount) || 0;
     m9Peculiar.textContent = `本动星体 0 / ${m9PeculiarTotal}`;
   }
-  setM9Status('滚轮滑动时间轴，Shift+滚轮缩放；对准逆流星体停留 1 秒锁定，点击捕获。');
+  setM9Status('W S 前后飞行，A D 平移；拖动转向，滚轮望远镜缩放；按住空格进入光谱分析，对准异常显影记忆。');
 });
 
 window.addEventListener('redshiftChange', event => {
