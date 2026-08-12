@@ -266,20 +266,27 @@ export function createCosmicWeb(options = {}) {
   const tubeUniforms = [];
   const particleMeshes = [];
   const particleUniforms = [];
-  const drawCalls = topology.filaments.length * 2;
+  // Twin-strand rendering: each filament draws a main tube + a parallel twin
+  // tube (laterally offset, phase-shifted wave) with its own particle layer.
+  const drawCalls = topology.filaments.length * 4;
 
   const tmp = new THREE.Vector3();
   const tmp2 = new THREE.Vector3();
   const up = new THREE.Vector3(0, 1, 0);
+  const offsetDir = new THREE.Vector3();
 
-  for (const fil of topology.filaments) {
-    // ---- tube geometry along the bent centreline (t=0..1), radius tapered by t ----
+  // Build one strand: tube along the bent centreline shifted by `offset`,
+  // particles hugging the strand's own radius profile.
+  const buildStrand = (fil, offset, phaseShift, radiusScale, particleScale, seedOffset) => {
+    // ---- tube geometry along the offset centreline (t=0..1), radius tapered by t ----
     const pts = [];
     for (let s = 0; s <= tubeSegs; s++) {
       const t = s / tubeSegs;
-      pts.push(topology.pointAt(fil, t, 0, new THREE.Vector3()));
+      const p = topology.pointAt(fil, t, 0, new THREE.Vector3());
+      p.add(offset);
+      pts.push(p);
     }
-    const taper = (t) => fil.tubeRadius * (1.5 - 0.85 * t);
+    const taper = (t) => fil.tubeRadius * radiusScale * (1.5 - 0.85 * t);
     const tubeGeo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), tubeSegs, 1, tubeRing, false);
     // Re-map: radius per vertex from taper(u along the tube); store aT + wave direction.
     const pos = tubeGeo.attributes.position;
@@ -311,7 +318,7 @@ export function createCosmicWeb(options = {}) {
         uTime: { value: 0 },
         uWaveAmp: { value: fil.waveAmp },
         uWaveFreq: { value: fil.waveFreq },
-        uWavePhase: { value: fil.wavePhase },
+        uWavePhase: { value: fil.wavePhase + phaseShift },
         uWaveVel: { value: fil.waveVel },
         uWaveDir: { value: fil.bendAxis.clone().normalize() }
       },
@@ -329,14 +336,14 @@ export function createCosmicWeb(options = {}) {
     disposables.push(tubeGeo, tubeMat);
 
     // ---- surface star particles ----
-    const pCount = perFilParticles;
+    const pCount = Math.max(240, Math.round(perFilParticles * particleScale));
     const pPos = new Float32Array(pCount * 3);
     const pT = new Float32Array(pCount);
     const pSeed = new Float32Array(pCount);
     const pColor = new Float32Array(pCount * 3);
     const pSize = new Float32Array(pCount);
 
-    const rand = makeRng((options.seed ?? 20240805) + fil.index * 7919);
+    const rand = makeRng((options.seed ?? 20240805) + fil.index * 7919 + seedOffset);
     const palette = [
       new THREE.Color(1.0, 0.78, 0.34),
       new THREE.Color(1.0, 0.46, 0.16),
@@ -358,6 +365,7 @@ export function createCosmicWeb(options = {}) {
       const t = 0.05 + Math.pow(u, 0.72) * 0.95;
       pT[i] = t;
       topology.pointAt(fil, t, 0, pCenter);
+      pCenter.add(offset);
       // Radial bias: dense near the axis, sparse at the surface.
       const r1 = rand(), r2 = rand();
       const gauss = Math.sqrt(-2 * Math.log(1e-6 + r1)) * Math.cos(TAU * r2);
@@ -399,7 +407,7 @@ export function createCosmicWeb(options = {}) {
         uTime: { value: 0 },
         uWaveAmp: { value: fil.waveAmp },
         uWaveFreq: { value: fil.waveFreq },
-        uWavePhase: { value: fil.wavePhase },
+        uWavePhase: { value: fil.wavePhase + phaseShift },
         uWaveVel: { value: fil.waveVel },
         uWaveDir: { value: fil.bendAxis.clone().normalize() },
         uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) }
@@ -415,6 +423,18 @@ export function createCosmicWeb(options = {}) {
     particleMeshes.push(particles);
     particleUniforms.push(pMat.uniforms);
     disposables.push(pGeo, pMat);
+  };
+
+  for (const fil of topology.filaments) {
+    // local perpendicular of the centreline: cross((0,1,0), dir)
+    up.set(0, 1, 0);
+    if (Math.abs(fil.dir.dot(up)) > 0.92) up.set(1, 0, 0);
+    offsetDir.crossVectors(up, fil.dir).normalize();
+    const off = offsetDir.clone().multiplyScalar(fil.tubeRadius * 0.6);
+    // main strand on the centreline, twin strand offset laterally with a
+    // phase-shifted wave and a thinner tube (braided pair along one centreline)
+    buildStrand(fil, new THREE.Vector3(), 0, 1, 1, 0);
+    buildStrand(fil, off, Math.PI * 0.5, 0.7, 0.45, 100003);
   }
 
   const api = {

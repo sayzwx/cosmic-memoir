@@ -1,6 +1,6 @@
 import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js";
 import { CelestialRenderer } from "../core/CelestialRenderer.js";
-const CUBE_MODULE_VERSION = "m8-v7-04";
+const CUBE_MODULE_VERSION = "m8-v7-05";
 import { createDeepSpaceField } from "./darkMatter/DeepSpaceField.js";
 import { createCosmicVolumeBackdrop } from "./darkMatter/CosmicVolumeBackdrop.js";
 import { createSharpCosmicWeb } from "./darkMatter/SharpCosmicWeb.js";
@@ -983,6 +983,11 @@ export class DarkMatterRenderer extends CelestialRenderer {
       this._gestureStartY = null;
       return true;
     }
+    // 章节选择展开时：环绕轨道拖动转发给魔方（相机锁定核心，拖动转动视角）
+    if (this.aetherCube?.isSelectActive?.()) {
+      this.aetherCube.beginBloomOrbit();
+      return true;
+    }
     return this.cameraRig?.onDragStart() || false;
   }
   onDrag(deltaX, deltaY, startX, startY, currentX, currentY) {
@@ -992,11 +997,19 @@ export class DarkMatterRenderer extends CelestialRenderer {
       return true;
     }
     if (this.inputLocked) return true;
+    if (this.aetherCube?.isSelectActive?.()) {
+      this.aetherCube.bloomOrbitDrag(deltaX, deltaY);
+      return true;
+    }
     const changed = this.cameraRig?.onDrag(deltaX, deltaY) || false;
     if (changed) this.phase = "overview";
     return changed;
   }
   onDragEnd() {
+    if (this.aetherCube?.isSelectActive?.()) {
+      this.aetherCube.endBloomOrbit();
+      return;
+    }
     this.cameraRig?.onDragEnd();
   }
 

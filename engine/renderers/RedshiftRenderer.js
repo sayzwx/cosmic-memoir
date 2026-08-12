@@ -2,8 +2,8 @@ import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.m
 import { CelestialRenderer } from '../core/CelestialRenderer.js';
 import { FlightCamera, WARP_MIN, WARP_MAX } from './redshift/FlightCamera.js?v=m9cw9';
 import { getQualityBudget, normalizeQuality } from './darkMatter/qualityBudgets.js';
-import { buildWebTopology, createCosmicWeb } from './redshift/cosmicWeb.js?v=m9cw5';
-import { createCosmicCore } from './redshift/cosmicCore.js?v=m9cw5';
+import { buildWebTopology, createCosmicWeb } from './redshift/cosmicWeb.js?v=m9cw6';
+import { createCosmicCore } from './redshift/cosmicCore.js?v=m9cw6';
 import { createParticleGalaxies } from './redshift/particleGalaxies.js?v=m9cw5';
 import { createRedshiftPlanets } from './redshift/redshiftPlanets.js?v=m9cw5';
 import { createMemoryNodes, NODE_KINDS } from './redshift/memoryNodes.js?v=m9cw13';
@@ -17,7 +17,7 @@ import { createNebulaBackdrop } from './redshift/nebulaBackdrop.js?v=m9nb14';
 const SHADER_REVISION = 'web-1';
 // AetherCube 共享魔方模块版本：与主窗口统一 bump（同 M8 的 CUBE_MODULE_VERSION 约定），
 // 动态 import 加 ?v= 做缓存控制，避免浏览器命中旧缓存导致接口不一致。
-const CUBE_MODULE_VERSION = 'm8-v7-04';
+const CUBE_MODULE_VERSION = 'm8-v7-05';
 // 魔方挂载位置与尺寸：M9 世界尺度大（相机起点 (-500,250,1900) 看向原点核心），
 // 魔方放在核心与相机之间偏上，位于相机起始视野内、不遮挡交互主体。
 // size=32 时壳几何视觉直径约 2.14*32 ≈ 68；点击后相机 focusOn 拉到 ~256 处，
@@ -429,21 +429,29 @@ export class RedshiftRenderer extends CelestialRenderer {
   }
 
   onDragStart(x, y) {
-    // 魔方章节选择展开时冻结相机拖动（与 M8 一致），避免误触打乱点选视角；
-    // focusOn 收尾动画由 update 内部推进，不受影响。
-    if (this.aetherCube?.isSelectActive?.()) return true;
+    // 魔方章节选择展开时：STABLE 后相机环绕核心轨道，拖动转发给魔方转动视角（不再冻结）
+    if (this.aetherCube?.isSelectActive?.()) {
+      this.aetherCube.beginBloomOrbit();
+      return true;
+    }
     this.flightCamera?.onDragStart();
     return true;
   }
 
   onDrag(deltaX, deltaY) {
-    if (this.aetherCube?.isSelectActive?.()) return true;
+    if (this.aetherCube?.isSelectActive?.()) {
+      this.aetherCube.bloomOrbitDrag(deltaX, deltaY);
+      return true;
+    }
     this.flightCamera?.onDrag(deltaX, deltaY);
     return true;
   }
 
   onDragEnd() {
-    if (this.aetherCube?.isSelectActive?.()) return;
+    if (this.aetherCube?.isSelectActive?.()) {
+      this.aetherCube.endBloomOrbit();
+      return;
+    }
     this.flightCamera?.onDragEnd();
   }
 
@@ -863,14 +871,17 @@ export class RedshiftRenderer extends CelestialRenderer {
     const time = this.animTime;
 
     // 魔方章节选择展开时冻结飞行输入（与 M8 一致，相机保持静止便于点选）；
-    // focusOn 收尾动画仍走完（focusing 期间继续更新），完成后自然停住。
+    // 环绕轨道激活（STABLE）后相机完全由魔方接管，flightCamera 仅保持静止同步。
     const cubeSelectActive = Boolean(this.aetherCube?.isSelectActive?.());
+    const orbitActive = Boolean(this.aetherCube?.isBloomOrbitActive?.());
     const input = this._flightInput();
     // auto-slow near a memory node so the user can settle into the spectral frame
     let boost = 1;
     if (this._nearestNodeDist < 520) boost = 0.34;
     if (this.sharpen?.isActive?.()) boost = Math.min(boost, 0.22);
-    if (!cubeSelectActive || this.flightCamera?.focusing) {
+    if (orbitActive) {
+      this.flightCamera?.setThrust(0, 0, 1);
+    } else if (!cubeSelectActive || this.flightCamera?.focusing) {
       this.flightCamera?.setThrust(input.forward, input.right, boost);
     } else {
       // 展开期间显式清零推力：thrust 不会自动复位，不清零相机仍会按上次输入继续飞。
@@ -879,7 +890,12 @@ export class RedshiftRenderer extends CelestialRenderer {
     }
     this.flightCamera?.update(dt);
     this._constrainFlightToWeb(time);
-    this.camera.position.copy(this.flightCamera.position);
+    if (orbitActive) {
+      // 魔方 update 已接管相机；回同步 flightCamera 位置，避免关闭环绕后相机跳变
+      this.flightCamera.position.copy(this.camera.position);
+    } else {
+      this.camera.position.copy(this.flightCamera.position);
+    }
 
     this.web?.update(dt, time, this.camera);
     this.core?.update(dt, time);
@@ -910,6 +926,16 @@ export class RedshiftRenderer extends CelestialRenderer {
     this.photos?.update(dt, time, this.camera);
     this.warpFx?.update(dt, time, this.camera);
     this.aetherCube?.update(dt, time, this.camera);
+    // 环绕轨道激活时把飞行相机的 yaw/pitch 同步为环绕视角方向，关闭选择后视角不跳变
+    if (orbitActive && this.flightCamera) {
+      if (!this._orbitFwd) this._orbitFwd = new THREE.Vector3();
+      this._orbitFwd.set(0, 0, -1).applyQuaternion(this.camera.quaternion);
+      this.flightCamera.yaw = Math.atan2(this._orbitFwd.x, this._orbitFwd.z);
+      this.flightCamera.pitch = Math.max(
+        this.flightCamera.minPitch,
+        Math.min(this.flightCamera.maxPitch, Math.asin(Math.max(-1, Math.min(1, this._orbitFwd.y))))
+      );
+    }
 
     // aim-highlight: the crystal nearest the screen centre (and in front of
     // the camera) gets a pulsing gold ring — "靠近即高亮，点击即取"

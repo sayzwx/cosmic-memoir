@@ -530,98 +530,7 @@ void main(){
   gl_FragColor=vec4(col*a,a);
 }`;
 
-// ===== 菱形晶体：发光边线 shader（1-2px 锐利发光线 + 能量流动）=====
-const CRYSTAL_EDGE_VERTEX = `
-uniform float uTime;
-attribute float aEdge;
-varying vec3 vPos;
-varying float vEdge;
-void main(){
-  vPos=position;
-  vEdge=aEdge;
-  gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);
-}`;
-
-const CRYSTAL_EDGE_FRAGMENT = `
-uniform float uOpacity,uPulse,uTime;
-uniform vec3 uColor;
-varying vec3 vPos;
-varying float vEdge;
-void main(){
-  // 能量沿边线流动 + 脉动
-  float flow=0.5+0.5*sin(vPos.x*3.0+vPos.y*4.0+uTime*2.2+vEdge);
-  vec3 col=uColor*(1.35+flow*0.6);
-  col+=vec3(1.0)*pow(flow,6.0)*0.6;
-  float a=(0.55+0.3*flow)*uOpacity*uPulse;
-  if(a<0.01)discard;
-  gl_FragColor=vec4(col*uOpacity,a);
-}`;
-
-// ===== 菱形晶体：宝石棱柱几何（对角线比 1:1.4，带倒角斜面）=====
-function createRhombicPrism() {
-  // 单位菱形棱柱：长对角沿 X、短对角沿 Y、厚度沿 Z；a:b:T = 1 : 0.714 : 0.30
-  const a = 1.0, b = 0.714, T = 0.30, bev = 0.13, inScale = 0.80;
-  const zF = T / 2, zB = -T / 2;
-  const zFi = zF - bev, zBi = zB + bev;
-  // 大菱形（外）顶点
-  const big = [
-    [ a, 0, 0], [0,  b, 0], [-a, 0, 0], [0, -b, 0],
-  ];
-  // 小菱形（内，倒角后）顶点
-  const small = big.map(([x, y]) => [x * inScale, y * inScale, 0]);
-  const P = [];
-  const idx = (x, y, z) => { P.push(x, y, z); return P.length / 3 - 1; };
-  // 顶点布局：0-3 前大(顺时针看 z 正), 4-7 前小, 8-11 后大, 12-15 后小
-  const F = big.map(([x, y]) => idx(x, y, zF));
-  const Fi = small.map(([x, y]) => idx(x, y, zFi));
-  const B = big.map(([x, y]) => idx(x, y, zB));
-  const Bi = small.map(([x, y]) => idx(x, y, zBi));
-  const tris = [];
-  const quad = (p0, p1, p2, p3) => { tris.push(p0, p1, p2, p0, p2, p3); };
-  // 主面（前/后小菱形）
-  quad(Fi[0], Fi[1], Fi[2], Fi[3]);
-  quad(Bi[0], Bi[3], Bi[2], Bi[1]);
-  // 前斜面（大边 → 小边，倒角）
-  for (let i = 0; i < 4; i++) {
-    const j = (i + 1) % 4;
-    quad(F[i], F[j], Fi[j], Fi[i]);
-  }
-  // 后斜面
-  for (let i = 0; i < 4; i++) {
-    const j = (i + 1) % 4;
-    quad(B[i], Bi[i], Bi[j], B[j]);
-  }
-  // 侧壁（前小边 → 后小边，棱柱厚度）
-  for (let i = 0; i < 4; i++) {
-    const j = (i + 1) % 4;
-    quad(Fi[i], Fi[j], Bi[j], Bi[i]);
-  }
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
-  geo.setIndex(tris);
-  geo.computeVertexNormals();
-  // 边线索引（发光线：大菱形 4 边 + 小菱形 4 边 + 侧壁 4 边）
-  const edgePos = [];
-  const edgeIdxAttr = [];
-  const addEdge = (p0, p1, eid) => {
-    edgePos.push(...P.slice(p0 * 3, p0 * 3 + 3), ...P.slice(p1 * 3, p1 * 3 + 3));
-    edgeIdxAttr.push(eid, eid);
-  };
-  for (let i = 0; i < 4; i++) {
-    const j = (i + 1) % 4;
-    addEdge(F[i], F[j], i);      // 前大边
-    addEdge(B[i], B[j], i);      // 后大边
-    addEdge(Fi[i], Fi[j], i + 4); // 前小边
-    addEdge(Bi[i], Bi[j], i + 4); // 后小边
-    addEdge(F[i], Fi[i], i + 8); // 倒角斜边
-    addEdge(B[i], Bi[i], i + 8);
-  }
-  const edgeGeo = new THREE.BufferGeometry();
-  edgeGeo.setAttribute('position', new THREE.Float32BufferAttribute(edgePos, 3));
-  edgeGeo.setAttribute('aEdge', new THREE.Float32BufferAttribute(edgeIdxAttr, 1));
-  return { geo, edgeGeo };
-}
-
+// ===== 中心奇点：喷流轴（双向锥形淡青蓝光柱）=====
 export function createCosmicAetherCube(options = {}) {
   // 只读收集子树中的所有 mesh/line（不修改树，避免遍历中 removeFromParent 导致 children 越界）
   const collectRenderables = (root, { meshesOnly = false } = {}) => {
@@ -666,8 +575,12 @@ export function createCosmicAetherCube(options = {}) {
     camObj.copy(camera.position).applyMatrix4(invMatrix);
   }
 
+  // 核心三个盒体（体积星云 + 玻璃壳）独立透明度：受相机距离衰减与 bloom 开关控制，
+  // 避免相机穿入壳内时深色玻璃内壁铺满视野造成局部黑屏。
+  const coreOpacity = { value: 0 };
   const nebulaUniforms = {
     ...sharedUniforms,
+    uOpacity: coreOpacity,
     uCamObj: { value: camObj },
     uSteps: { value: mobile ? 18 : 26 },
     uHalf: { value: size * 0.95 },
@@ -690,7 +603,7 @@ export function createCosmicAetherCube(options = {}) {
         uTime: sharedUniforms.uTime,
         uBreath: sharedUniforms.uBreath,
         uSurge: sharedUniforms.uSurge,
-        uOpacity: sharedUniforms.uOpacity,
+        uOpacity: coreOpacity,
         uCamObj: { value: camObj },
         uSideSign: { value: sideSign },
         uHalf: { value: size * 1.07 },
@@ -1137,6 +1050,9 @@ export function createCosmicAetherCube(options = {}) {
   let opacityTarget = 1;
   let hiddenNotified = false;
   let hiddenCallback = null;
+  // 核心三盒（体积星云 + 玻璃壳）距离衰减：相机进入壳内阈值时透明度平滑归零，防局部黑屏
+  let coreFadeK = 1;
+  let coreFadeTarget = 1;
   let surge = 0;
   let surgeAt = 4 + random() * 4;
   let surgePhase = -1;
@@ -1203,6 +1119,13 @@ export function createCosmicAetherCube(options = {}) {
   let bloomSwallowT = 0;     // 黑洞吸入进度
   let bloomSwallowDone = false;
   let bloomSwallowFallback = null;
+  // 展开稳定后环绕轨道（相机锁定中心体，可拖动转动视角）
+  let bloomOrbitYaw = 0;
+  let bloomOrbitPitch = 0;
+  let bloomOrbitDist = 1;
+  let bloomOrbitDragging = false;
+  const _orbitCore = new THREE.Vector3();
+  const _orbitPos = new THREE.Vector3();
   const bloomTunnelLines = []; // 跃迁隧道四条延伸线
   const jsSmooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
@@ -1389,58 +1312,6 @@ export function createCosmicAetherCube(options = {}) {
     new THREE.Vector3(1,0,0), new THREE.Vector3(1,0,0),
   ];
 
-  // ---- 能量流 shader（扭曲流动的发光流体）----
-  const BRANCH_FLOW_VERTEX = `
-  uniform float uTime,uGrow;
-  varying vec2 vUv;
-  varying vec3 vNormal;
-  varying vec3 vView;
-  void main(){
-    vUv=uv;
-    vec4 mv=modelViewMatrix*vec4(position,1.0);
-    vNormal=normalize(normalMatrix*normal);
-    vView=normalize(-mv.xyz);
-    gl_Position=projectionMatrix*mv;
-  }`;
-
-  const BRANCH_FLOW_FRAGMENT = `
-  uniform float uTime,uGrow,uOpacity,uHover,uSelected;
-  uniform vec3 uColor;
-  varying vec2 vUv;
-  varying vec3 vNormal;
-  varying vec3 vView;
-  ${NOISE_GLSL}
-  void main(){
-    // 生长遮罩：从中心向外长出
-    if (vUv.y > uGrow) discard;
-    float growEdge = smoothstep(uGrow-0.06, uGrow, vUv.y);
-    // 管径 profile：根部粗 → 中部细 → 末端微粗（插头效果）
-    float taper = 1.0 - 0.70 * smoothstep(0.0, 0.62, vUv.y) + 0.38 * smoothstep(0.72, 1.0, vUv.y);
-    // 能量色渐变：中心暖金/白 → 面主色（有明确输送方向感）
-    vec3 warm = vec3(1.0, 0.86, 0.58);
-    vec3 grad = mix(warm, uColor, smoothstep(0.04, 0.82, vUv.y));
-    // 双频流动条纹（粒子流脉动感）
-    float flow1 = fract(vUv.y * 9.0 - uTime * 2.6);
-    float band1 = pow(smoothstep(0.0, 0.5, flow1) * (1.0 - smoothstep(0.5, 1.0, flow1)), 2.0);
-    float flow2 = fract(vUv.y * 21.0 + uTime * 3.1);
-    float band2 = pow(smoothstep(0.0, 0.5, flow2) * (1.0 - smoothstep(0.5, 1.0, flow2)), 2.0);
-    float band = band1 * 0.75 + band2 * 0.45;
-    // 管周向核心亮白（霓虹管：核心亮 → 边缘彩色）
-    float core = exp(-abs(vUv.x - 0.5) * 7.0);
-    // 能量噪点（管表面粒子感）
-    float en = fbm(vec3(vUv.x * 4.0, vUv.y * 9.0, uTime * 0.6));
-    // 边缘发光（法线视角）
-    float rim = pow(1.0 - abs(dot(normalize(vNormal), normalize(vView))), 2.2);
-    vec3 col = mix(vec3(1.0, 0.97, 0.9), grad, smoothstep(0.15, 0.9, core)) * (0.5 + 1.1 * core) * (0.55 + 0.55 * band) * taper;
-    col += grad * en * 0.35;
-    col += vec3(1.0) * rim * 0.5;
-    col += grad * growEdge * 1.2;
-    col *= 1.0 + uHover * 0.3 + uSelected * 0.5;
-    float alpha = (0.34 + 0.5 * core) * (0.45 + 0.55 * band) * mix(0.85, 0.35, vUv.y) * uOpacity;
-    if (alpha < 0.008) discard;
-    gl_FragColor = vec4(col * uOpacity, alpha);
-  }`;
-
   // ---- 晶体 shader（菱形，内部星云纹理 + 发光）----
   const BRANCH_CRYSTAL_VERTEX = `
   uniform float uTime,uPulse;
@@ -1483,66 +1354,6 @@ export function createCosmicAetherCube(options = {}) {
     float alpha = (0.60 + 0.45 * n) * uOpacity;
     if (alpha < 0.01) discard;
     gl_FragColor = vec4(col * uOpacity, alpha);
-  }`;
-
-  // ---- 晶体玻璃 shader（顶点扰动 + 边缘色散 + 内部散射）----
-  const CRYSTAL_GLASS_VERTEX = `
-  uniform float uTime,uPulse;
-  varying vec3 vLocal;
-  varying vec3 vNormal;
-  varying vec3 vView;
-  ${NOISE_GLSL}
-  void main(){
-    vLocal=position;
-    // 表面能量扰动凹凸
-    float n=vnoise(normal*3.0+vec3(0.0,uTime*0.5,0.0));
-    n+=0.4*vnoise(normal*6.0-vec3(uTime*0.3,0.0,0.0));
-    vec3 p=position+normal*n*0.06*uPulse;
-    vec4 mv=modelViewMatrix*vec4(p,1.0);
-    vNormal=normalize(normalMatrix*normal);
-    vView=normalize(-mv.xyz);
-    gl_Position=projectionMatrix*mv;
-  }`;
-
-  const CRYSTAL_GLASS_FRAGMENT = `
-  uniform float uTime,uOpacity,uHover;
-  uniform vec3 uColor;
-  varying vec3 vLocal;
-  varying vec3 vNormal;
-  varying vec3 vView;
-  ${NOISE_GLSL}
-  void main(){
-    vec3 N=normalize(vNormal);
-    vec3 V=normalize(vView);
-    float ndv=abs(dot(N,V));
-    // 半透明玻璃基底 + 内部散射（玻璃质感为主，中心不过曝）
-    float inner=exp(-length(vLocal)*4.0);
-    vec3 col=uColor*0.09;
-    col+=uColor*inner*0.18;
-    // 面光源能量核（小范围微亮，避免 2D 发光片感）
-    float core=exp(-length(vLocal.xy)*6.5);
-    col+=uColor*core*0.14;
-    col+=vec3(1.0)*pow(core,2.0)*0.03;
-    // 内部折射纹（能量流动）
-    float rn=fbm(vLocal*3.0+vec3(0.0,uTime*0.4,0.0));
-    col+=uColor*(0.18+0.28*rn)*inner;
-    // 边缘色散（RGB 分离，像玻璃折射边）+ 菲涅尔边缘光
-    float rim=pow(1.0-ndv,2.5);
-    col.r+=rim*0.55;
-    col.g+=rim*0.34;
-    col.b+=rim*0.46;
-    col+=uColor*rim*0.5;
-    // 表面高光（玻璃菲涅尔：正面透亮、仅边缘强反射）
-    float spec=pow(ndv,16.0);
-    col+=vec3(1.0)*spec*0.22;
-    // 扰动亮斑（能量光点）
-    float spark=pow(vnoise(vLocal*8.0+vec3(uTime*0.6,0.0,0.0)),6.0);
-    col+=vec3(1.0)*spark*0.35;
-    // 悬停增亮
-    col*=1.0+uHover*0.45;
-    float alpha=(0.42+0.45*inner+rim*0.38)*uOpacity;
-    if(alpha<0.01) discard;
-    gl_FragColor=vec4(col*uOpacity,alpha);
   }`;
 
   function createBloomLabel(opt) {
@@ -1692,44 +1503,6 @@ export function createCosmicAetherCube(options = {}) {
     }
   }
 
-  // 预分配管状几何（固定拓扑，每帧只更新顶点）
-  function createTubeGeo(tubularSeg, radialSeg) {
-    const vCount = (tubularSeg + 1) * (radialSeg + 1);
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(vCount * 3), 3).setUsage(THREE.DynamicDrawUsage));
-    const uvs = new Float32Array(vCount * 2);
-    for (let j = 0; j <= tubularSeg; j++) {
-      for (let i = 0; i <= radialSeg; i++) {
-        const o = (j * (radialSeg + 1) + i) * 2;
-        uvs[o] = i / radialSeg;
-        uvs[o + 1] = j / tubularSeg;
-      }
-    }
-    geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
-    const indices = [];
-    for (let j = 0; j < tubularSeg; j++) {
-      for (let i = 0; i <= radialSeg; i++) {
-        const a = j * (radialSeg + 1) + i;
-        const b = a + radialSeg + 1;
-        const a2 = (i === radialSeg) ? j * (radialSeg + 1) : a + 1;
-        const b2 = (i === radialSeg) ? (j + 1) * (radialSeg + 1) : b + 1;
-        indices.push(a, b, a2, a2, b, b2);
-      }
-    }
-    geo.setIndex(indices);
-    return geo;
-  }
-
-  // 填充管顶点（Frenet 环沿曲线）
-  const _tubeTmp = {
-    pts: [],
-    n1: new THREE.Vector3(),
-    n2: new THREE.Vector3(),
-    tan: new THREE.Vector3(),
-    up: new THREE.Vector3(0, 1, 0),
-    up2: new THREE.Vector3(1, 0, 0),
-    off: new THREE.Vector3(),
-  };
   // 晶体 billboard 朝向临时量
   const _bloomCamDir = new THREE.Vector3();
   const _bloomBoxPos = new THREE.Vector3();
@@ -1738,37 +1511,6 @@ export function createCosmicAetherCube(options = {}) {
   const _bloomCamQ = new THREE.Quaternion();
   const _bloomSpinQ = new THREE.Quaternion();
   const _bloomEuler = new THREE.Euler();
-  function updateTube(geo, curve, tubularSeg, radialSeg, radius) {
-    const pos = geo.attributes.position.array;
-    const pts = _tubeTmp.pts;
-    pts.length = 0;
-    for (let j = 0; j <= tubularSeg; j++) {
-      const v = new THREE.Vector3();
-      curve.getPoint(j / tubularSeg, v);
-      pts.push(v);
-    }
-    for (let j = 0; j <= tubularSeg; j++) {
-      const p = pts[j];
-      const pNext = pts[Math.min(j + 1, tubularSeg)];
-      const t = _tubeTmp.tan.subVectors(pNext, p);
-      if (t.lengthSq() < 1e-8) t.set(0, 0, 1);
-      t.normalize();
-      const up = Math.abs(t.y) > 0.92 ? _tubeTmp.up2 : _tubeTmp.up;
-      const n1 = _tubeTmp.n1.crossVectors(up, t);
-      if (n1.lengthSq() < 1e-8) n1.set(1, 0, 0);
-      n1.normalize();
-      const n2 = _tubeTmp.n2.crossVectors(t, n1).normalize();
-      for (let i = 0; i <= radialSeg; i++) {
-        const a = (i / radialSeg) * Math.PI * 2;
-        const ca = Math.cos(a), sa = Math.sin(a);
-        const off = _tubeTmp.off.set(n1.x * ca + n2.x * sa, n1.y * ca + n2.y * sa, n1.z * ca + n2.z * sa).multiplyScalar(radius);
-        const o = (j * (radialSeg + 1) + i) * 3;
-        pos[o] = p.x + off.x; pos[o + 1] = p.y + off.y; pos[o + 2] = p.z + off.z;
-      }
-    }
-    geo.attributes.position.needsUpdate = true;
-    geo.computeVertexNormals();
-  }
 
   function createBloomFaces() {
     const labels = BRANCH_LABELS.map(createBloomLabel);
@@ -1806,42 +1548,8 @@ export function createCosmicAetherCube(options = {}) {
       arcGlow.renderOrder = 2;
       arcGlow.visible = false;
       g.add(arcGlow);
-      // 等离子主弧管（动态 TubeGeometry，根部粗末端细）
-      const plasmaMat = new THREE.ShaderMaterial({
-        uniforms: {
-          uTime: { value: 0 }, uGrow: { value: 0 }, uOpacity: { value: 0 },
-          uHover: { value: 0 }, uSelected: { value: 0 },
-          uColor: { value: new THREE.Color(style.color) },
-        },
-        vertexShader: BRANCH_FLOW_VERTEX,
-        fragmentShader: BRANCH_FLOW_FRAGMENT,
-        transparent: true, depthWrite: false, side: THREE.DoubleSide,
-        blending: THREE.AdditiveBlending,
-      });
-      const plasmaTube = new THREE.Mesh(createTubeGeo(14, 5), plasmaMat);
-      plasmaTube.renderOrder = 2;
-      g.add(plasmaTube);
-      // 分叉细管 ×2
-      const forkTubes = [];
-      for (let k = 0; k < 2; k++) {
-        const fm = new THREE.ShaderMaterial({
-          uniforms: {
-            uTime: { value: 0 }, uGrow: { value: 0 }, uOpacity: { value: 0 },
-            uHover: { value: 0 }, uSelected: { value: 0 },
-            uColor: { value: new THREE.Color(style.color).multiplyScalar(0.85) },
-          },
-          vertexShader: BRANCH_FLOW_VERTEX,
-          fragmentShader: BRANCH_FLOW_FRAGMENT,
-          transparent: true, depthWrite: false, side: THREE.DoubleSide,
-          blending: THREE.AdditiveBlending,
-        });
-        const ft = new THREE.Mesh(createTubeGeo(7, 4), fm);
-        ft.renderOrder = 2;
-        g.add(ft);
-        forkTubes.push(ft);
-      }
-      // 火花粒子流（沿电弧路径双向流动 + 到达端爆发）
-      const sparkCount = 44;
+      // 高能粒子流：粒子从晶体端沿蜿蜒弧线加速流向中心核心，到核心附近被吸收
+      const sparkCount = mobile ? 80 : 105;
       const sparkPos = new Float32Array(sparkCount * 3);
       const sparkCol = new Float32Array(sparkCount * 3);
       const sparkSize = new Float32Array(sparkCount);
@@ -1850,8 +1558,8 @@ export function createCosmicAetherCube(options = {}) {
       for (let s = 0; s < sparkCount; s++) {
         sparkData.push({
           t: random(), off: (random() - 0.5) * 0.5, phase: random() * 10,
-          speed: 0.35 + random() * 0.55, size: 0.03 + random() * 0.05,
-          dir: s % 3 === 0 ? -1 : 1, burst: 0, white: random() < 0.18,
+          speed: 0.30 + random() * 0.5, size: 0.03 + random() * 0.05,
+          dir: -1, burst: 0, white: random() < 0.18,
         });
         sparkCol[s*3] = style.tint[0]; sparkCol[s*3+1] = style.tint[1]; sparkCol[s*3+2] = style.tint[2];
         sparkSize[s] = sparkData[s].size;
@@ -1875,79 +1583,6 @@ export function createCosmicAetherCube(options = {}) {
       sparks.renderOrder = 3;
       sparks.frustumCulled = false;
       g.add(sparks);
-      // 菱形晶体（宝石棱柱：1:1.4 对角线 + 倒角斜面 + 玻璃散射）
-      const boxSize = size * 1.4 * bloomScale;
-      const rhombic = createRhombicPrism();
-      const crystalGeo = rhombic.geo;
-      const boxMat = new THREE.ShaderMaterial({
-        uniforms: {
-          uTime: { value: 0 }, uOpacity: { value: 0 }, uHover: { value: 0 }, uPulse: { value: 1 },
-          uColor: { value: new THREE.Color(style.color) },
-        },
-        vertexShader: CRYSTAL_GLASS_VERTEX,
-        fragmentShader: CRYSTAL_GLASS_FRAGMENT,
-        transparent: true, depthWrite: false,
-        blending: THREE.AdditiveBlending,
-      });
-      const box = new THREE.Mesh(crystalGeo, boxMat);
-      box.scale.setScalar(boxSize);
-      box.renderOrder = 4;
-      g.add(box);
-      // 发光边线（1-2px 锐利、高饱和、能量流动）
-      const edgeMat = new THREE.ShaderMaterial({
-        uniforms: {
-          uTime: { value: 0 }, uOpacity: { value: 0 }, uPulse: { value: 1 },
-          uColor: { value: new THREE.Color(style.color).multiplyScalar(1.5) },
-        },
-        vertexShader: CRYSTAL_EDGE_VERTEX, fragmentShader: CRYSTAL_EDGE_FRAGMENT,
-        transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-      });
-      const boxEdges = new THREE.LineSegments(rhombic.edgeGeo, edgeMat);
-      boxEdges.scale.setScalar(boxSize);
-      boxEdges.renderOrder = 5;
-      box.add(boxEdges);
-      // 表面光尘（附着晶体表面的微星点，随面一起运动）
-      const dustCount = 26;
-      const dustPos = new Float32Array(dustCount * 3);
-      const dustCol = new Float32Array(dustCount * 3);
-      const dustSize = new Float32Array(dustCount);
-      const dustPhase = new Float32Array(dustCount);
-      const bi = [0.80 * 1.0, 0.80 * 0.714]; // 小菱形半轴
-      for (let s = 0; s < dustCount; s++) {
-        // 菱形面内均匀采样（|u|+|v|<=1 缩放）
-        let u = random() * 2 - 1, v = random() * 2 - 1;
-        const sc = 1 / (Math.abs(u) + Math.abs(v));
-        u *= sc * 0.92; v *= sc * 0.92;
-        const side = s % 2 === 0 ? 1 : -1;
-        dustPos[s*3] = u * bi[0];
-        dustPos[s*3+1] = v * bi[1];
-        dustPos[s*3+2] = side * 0.035;
-        const tint = style.tint;
-        const white = random() < 0.25;
-        dustCol[s*3] = white ? 1.0 : tint[0];
-        dustCol[s*3+1] = white ? 1.0 : tint[1];
-        dustCol[s*3+2] = white ? 1.0 : tint[2];
-        dustSize[s] = 0.014 + random() * 0.022;
-        dustPhase[s] = random() * 10;
-      }
-      const dustGeo = new THREE.BufferGeometry();
-      dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPos, 3));
-      dustGeo.setAttribute('aColor', new THREE.Float32BufferAttribute(dustCol, 3));
-      dustGeo.setAttribute('aSize', new THREE.Float32BufferAttribute(dustSize, 1));
-      dustGeo.setAttribute('aPhase', new THREE.Float32BufferAttribute(dustPhase, 1));
-      const dustMat = new THREE.ShaderMaterial({
-        uniforms: {
-          uTime: sharedUniforms.uTime, uOpacity: { value: 0 }, uMotion: { value: 1 },
-          uPixelRatio: { value: options.pixelRatio ?? 1 },
-          uViewportH: { value: options.viewportHeight ?? 900 },
-        },
-        vertexShader: STAR_VERTEX, fragmentShader: STAR_FRAGMENT,
-        transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-      });
-      const surfaceDust = new THREE.Points(dustGeo, dustMat);
-      surfaceDust.scale.setScalar(boxSize);
-      surfaceDust.renderOrder = 6;
-      box.add(surfaceDust);
       // 连接光爆点（电弧与晶体面连接处的能量汇聚点：小星芒 + 光球，位于晶体朝向核心一侧）
       const connMat = new THREE.ShaderMaterial({
         uniforms: {
@@ -2010,7 +1645,8 @@ export function createCosmicAetherCube(options = {}) {
       ring.renderOrder = 6;
       ring.frustumCulled = false;
       g.add(ring);
-      // 内部星云（椭球贴合菱形内部，丝状 + 亮结 + 暗带，透过玻璃可见）
+      // 星云球（球形立体，5 种宇宙景观 shader——超新星/旋涡/碰撞/育婴室/螺旋）
+      const boxSize = size * 1.4 * bloomScale;
       const nebulaMat = new THREE.ShaderMaterial({
         uniforms: {
           uTime: { value: 0 }, uOpacity: { value: 0 }, uType: { value: i },
@@ -2020,11 +1656,95 @@ export function createCosmicAetherCube(options = {}) {
         transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
       });
       const nebulaGeo = new THREE.SphereGeometry(1, 20, 16);
-      nebulaGeo.scale(0.88, 0.63, 0.13);
       const nebula = new THREE.Mesh(nebulaGeo, nebulaMat);
       nebula.scale.setScalar(boxSize);
       nebula.renderOrder = 3;
       g.add(nebula);
+      // 星云云团（点云环绕：5 分支 5 种形态——超新星残骸/蓝色旋涡/三色碰撞/恒星育婴室/螺旋烟圈）
+      const cloudCount = mobile ? 80 : 150;
+      const cloudPos = new Float32Array(cloudCount * 3);
+      const cloudCol = new Float32Array(cloudCount * 3);
+      const cloudSize = new Float32Array(cloudCount);
+      const cloudPhase = new Float32Array(cloudCount);
+      const CLOUD_ACCENTS = [
+        [1.0, 0.55, 0.75], [0.55, 0.85, 1.0], [0.35, 0.9, 0.6], [1.0, 0.6, 0.8], [0.5, 1.0, 0.72],
+      ];
+      const gauss = () => (random() + random() + random()) / 3 - 0.5;
+      const _cloudAxis = new THREE.Vector3();
+      for (let s = 0; s < cloudCount; s++) {
+        if (i === 0) {
+          // 0 超新星残骸：球壳 + 射线状残骸丝
+          const r = 0.35 + Math.pow(random(), 0.5) * 0.65;
+          const sr = random() < 0.2 ? 1.3 + random() * 0.4 : r;
+          const theta = random() * Math.PI * 2;
+          const phi = Math.acos(2 * random() - 1);
+          cloudPos[s*3] = sr * Math.sin(phi) * Math.cos(theta);
+          cloudPos[s*3+1] = sr * Math.sin(phi) * Math.sin(theta);
+          cloudPos[s*3+2] = sr * Math.cos(phi);
+        } else if (i === 1) {
+          // 1 蓝色旋涡：3D 薄盘 + 对数旋臂 + 中心亮核
+          const R = 0.10 + Math.pow(random(), 0.65) * 0.95;
+          const arm = Math.floor(random() * 2);
+          const ang = arm * Math.PI + 0.85 * Math.log(Math.max(R, 0.10) / 0.10) + random() * 0.45;
+          cloudPos[s*3] = R * Math.cos(ang);
+          cloudPos[s*3+1] = (random() - 0.5) * (0.24 + R * 0.30);
+          cloudPos[s*3+2] = R * Math.sin(ang);
+        } else if (i === 2) {
+          // 2 三色碰撞：两团云沿随机轴对撞 + 弥散桥
+          _cloudAxis.set(random() - 0.5, random() - 0.5, random() - 0.5).normalize();
+          const d = (random() < 0.42 ? -1 : 1) * 0.58 + gauss() * 0.32;
+          cloudPos[s*3] = _cloudAxis.x * d + gauss() * 0.2;
+          cloudPos[s*3+1] = _cloudAxis.y * d + gauss() * 0.2;
+          cloudPos[s*3+2] = _cloudAxis.z * d + gauss() * 0.2;
+        } else if (i === 3) {
+          // 3 恒星育婴室：致密核心 + 数个亮结点
+          if (random() < 0.55) {
+            cloudPos[s*3] = gauss() * 0.30;
+            cloudPos[s*3+1] = gauss() * 0.30;
+            cloudPos[s*3+2] = gauss() * 0.30;
+          } else {
+            _cloudAxis.set(random() - 0.5, random() - 0.5, random() - 0.5).normalize();
+            const r = 0.55 + random() * 0.45;
+            cloudPos[s*3] = _cloudAxis.x * r + gauss() * 0.15;
+            cloudPos[s*3+1] = _cloudAxis.y * r + gauss() * 0.15;
+            cloudPos[s*3+2] = _cloudAxis.z * r + gauss() * 0.15;
+          }
+        } else {
+          // 4 螺旋星系：倾斜烟圈（环 + 翘曲）
+          const R = 0.70 + gauss() * 0.15;
+          const ang = random() * Math.PI * 2;
+          cloudPos[s*3] = R * Math.cos(ang);
+          cloudPos[s*3+1] = Math.sin(ang * 2.0) * 0.16 + gauss() * 0.12;
+          cloudPos[s*3+2] = R * Math.sin(ang);
+        }
+        const acc = CLOUD_ACCENTS[i];
+        const white = random() < 0.25;
+        cloudCol[s*3] = white ? 1.0 : style.tint[0] * 0.6 + acc[0] * 0.4;
+        cloudCol[s*3+1] = white ? 1.0 : style.tint[1] * 0.6 + acc[1] * 0.4;
+        cloudCol[s*3+2] = white ? 1.0 : style.tint[2] * 0.6 + acc[2] * 0.4;
+        cloudSize[s] = 0.05 + random() * 0.09;
+        cloudPhase[s] = random() * 10;
+      }
+      const cloudGeo = new THREE.BufferGeometry();
+      cloudGeo.setAttribute('position', new THREE.BufferAttribute(cloudPos, 3));
+      cloudGeo.setAttribute('aColor', new THREE.Float32BufferAttribute(cloudCol, 3));
+      cloudGeo.setAttribute('aSize', new THREE.Float32BufferAttribute(cloudSize, 1));
+      cloudGeo.setAttribute('aPhase', new THREE.Float32BufferAttribute(cloudPhase, 1));
+      const cloudMat = new THREE.ShaderMaterial({
+        uniforms: {
+          uTime: sharedUniforms.uTime, uOpacity: { value: 0 }, uMotion: { value: 1 },
+          uPixelRatio: { value: options.pixelRatio ?? 1 },
+          uViewportH: { value: options.viewportHeight ?? 900 },
+          uNovaIndex: { value: -1 }, uNovaStrength: { value: 0 },
+        },
+        vertexShader: STAR_VERTEX, fragmentShader: STAR_FRAGMENT,
+        transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+      });
+      const cloud = new THREE.Points(cloudGeo, cloudMat);
+      cloud.renderOrder = 3;
+      cloud.frustumCulled = false;
+      g.add(cloud);
+      const cloudScale = [1.35, 1.25, 1.30, 0.85, 1.15][i];
       // 选项文字（章节名称，晶体前方）
       const labelMat = new THREE.MeshBasicMaterial({
         color: 0xdddddd, map: labels[i], transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide,
@@ -2033,9 +1753,9 @@ export function createCosmicAetherCube(options = {}) {
       label.position.set(0, boxSize * 1.7, 0);
       label.visible = false;
       g.add(label);
-      // 命中体（晶体）
+      // 命中体（星云云团，球半径加大便于点选）
       const hit = new THREE.Mesh(
-        new THREE.SphereGeometry(boxSize * 1.4, 12, 10),
+        new THREE.SphereGeometry(boxSize * 1.7, 12, 10),
         new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }),
       );
       hit.material.colorWrite = false;
@@ -2043,12 +1763,11 @@ export function createCosmicAetherCube(options = {}) {
       hit.userData.faceIndex = i;
       hit.userData.chapterIndex = i;
       g.add(hit);
-      box.position.set(0, 0, 0);
       label.position.set(0, boxSize * 1.7, 0);
       g.position.set(0, 0, 0);
       bloomGroup.add(g);
       bloomFaces.push({
-        group: g, bolts, plasmaTube, forkTubes, sparks, sparkData, sparkGeo, sparkMat, box, boxEdges, surfaceDust, nebula, label, hit, connGlow, ring, ringGeo, ringData, arcGlow,
+        group: g, bolts, sparks, sparkData, sparkGeo, sparkMat, nebula, cloud, cloudMat, cloudScale, label, hit, connGlow, ring, ringGeo, ringData, arcGlow,
         opt: { color: style.color, tint: style.tint, label: BRANCH_LABELS[i] },
         style, dir: dir.clone(), tip: tip.clone(), tipDist, boxSize,
         phase: random() * 10,
@@ -2364,6 +2083,10 @@ export function createCosmicAetherCube(options = {}) {
     bloomHover = -1;
     bloomOpacity = 0;
     bloomGroup.visible = true;
+    // 展开期间显式隐藏核心三盒（体积星云 + 玻璃壳）：仅靠 alpha 淡出时低 alpha 段仍有暗色叠加
+    nebula.visible = false;
+    shellBack.visible = false;
+    shellFront.visible = false;
     // 蓄力：主魔方淡出，六面接管
     opacityTarget = 0;
   }
@@ -2371,6 +2094,7 @@ export function createCosmicAetherCube(options = {}) {
   function bloomClose() {
     if (!bloomActive || bloomState === 'CLOSING') return;
     bloomState = 'CLOSING';
+    bloomOrbitDragging = false;
   }
 
   const easeOutCubic = (t) => 1 - Math.pow(1 - t, 3);
@@ -2520,15 +2244,15 @@ export function createCosmicAetherCube(options = {}) {
       bloomFaces.forEach((f, i) => {
         const g = f.group;
         if (i === bloomFlyIndex) {
-          // 选中方块：爆发 → 飞向相机放大
+          // 选中星云：爆发 → 飞向相机放大
           const boom = 1 + jsSmooth(0, 0.2, bloomFlyT) * 1.0;
           g.scale.setScalar(boom * (1 + flyK * 9));
           g.position.addScaledVector(camDir, flyK * 2.2);
           f.nebula.material.uniforms.uOpacity.value = Math.max(0.2, bloomOpacity * (1 - flyK * 0.4));
-          f.box.material.uniforms.uOpacity.value = Math.max(0.1, bloomOpacity * (1 - flyK * 0.5));
+          if (f.cloud) f.cloud.material.uniforms.uOpacity.value = Math.max(0.2, bloomOpacity * (1 - flyK * 0.4));
           if (bloomTunnelLines.length === 0 && bloomFlyT > 0.05) createBloomTunnel(f);
         } else {
-          // 其他方块坍缩为奇点
+          // 其他星云坍缩为奇点
           g.scale.setScalar(Math.max(0.001, 1 - flyK * 0.97));
         }
       });
@@ -2554,7 +2278,7 @@ export function createCosmicAetherCube(options = {}) {
       const k = Math.min(1, bloomSwallowT / dur);
       const ease = 1 - Math.pow(1 - k, 3);
       const spin = ease * Math.PI * 5;
-      // 晶体/装饰向中心螺旋收缩 + 淡出
+      // 星云/装饰向中心螺旋收缩 + 淡出
       bloomFaces.forEach((f, i) => {
         const basePos = f.dir.clone().multiplyScalar(f.tipDist);
         const inR = basePos.length() * (1 - ease);
@@ -2564,23 +2288,20 @@ export function createCosmicAetherCube(options = {}) {
           (basePos.x * sa + basePos.y * ca) * Math.max(0.02, 1 - ease),
           basePos.z * Math.max(0.02, 1 - ease) * 0.6,
         );
-        f.box.position.copy(p);
         f.hit.position.copy(p);
         f.nebula.position.copy(p);
+        if (f.cloud) f.cloud.position.copy(p);
         if (f.ring) f.ring.position.copy(p);
         if (f.connGlow) f.connGlow.position.copy(p);
         f.label.position.copy(p);
         f.label.visible = false;
         const fade = 1 - ease;
-        f.box.material.uniforms.uOpacity.value = bloomOpacity * fade;
         f.nebula.material.uniforms.uOpacity.value = bloomOpacity * fade;
+        if (f.cloud) f.cloud.material.uniforms.uOpacity.value = bloomOpacity * fade;
         if (f.ring) f.ring.material.uniforms.uOpacity.value = fade * 0.4;
         if (f.connGlow) f.connGlow.material.uniforms.uOpacity.value = fade * 0.3;
         if (f.arcGlow) f.arcGlow.material.uniforms.uOpacity.value = fade * 0.3;
-        f.plasmaTube.material.uniforms.uOpacity.value = bloomOpacity * fade * 0.8;
         f.sparkMat.uniforms.uOpacity.value = bloomOpacity * fade * 0.5;
-        f.boxEdges.material.uniforms.uOpacity.value = bloomOpacity * fade;
-        f.surfaceDust.material.uniforms.uOpacity.value = fade * 0.4;
       });
       // 核心元素衰减
       if (bloomCore) bloomCore.material.uniforms.uOpacity.value = (1 - ease) * 0.4;
@@ -2626,7 +2347,18 @@ export function createCosmicAetherCube(options = {}) {
       bloomProgress += dt / 2.6;
       bloomOpacity += dt * 1.2;
       if (bloomOpacity > 1) bloomOpacity = 1;
-      if (bloomProgress >= 1) { bloomProgress = 1; bloomState = 'STABLE'; }
+      if (bloomProgress >= 1) {
+        bloomProgress = 1;
+        bloomState = 'STABLE';
+        // 进入环绕轨道：从当前相机相对核心的偏移推导初始 yaw/pitch/距离
+        if (camera) {
+          const core = object3D.getWorldPosition(_orbitCore);
+          const off = _orbitPos.copy(camera.position).sub(core);
+          bloomOrbitDist = Math.max(0.1, off.length());
+          bloomOrbitYaw = Math.atan2(off.x, off.z);
+          bloomOrbitPitch = Math.asin(THREE.MathUtils.clamp(off.y / bloomOrbitDist, -1, 1));
+        }
+      }
     } else if (bloomState === 'CLOSING') {
       bloomProgress -= dt / 1.5;
       bloomOpacity -= dt / 1.5;
@@ -2639,8 +2371,24 @@ export function createCosmicAetherCube(options = {}) {
         spinner.visible = true;
         opacityTarget = 1;
         bloomPick = null;
+        // 恢复核心三盒可见（随距离衰减系数，相机贴近壳内仍保持隐藏）
+        nebula.visible = coreFadeK > 0.02;
+        shellBack.visible = coreFadeK > 0.02;
+        shellFront.visible = coreFadeK > 0.02;
         return;
       }
+    }
+    // 稳定期：相机锁定中心体环绕轨道，拖动转动视角，空闲时极慢自动环绕
+    if (bloomState === 'STABLE' && camera) {
+      if (!bloomOrbitDragging) bloomOrbitYaw += dt * 0.02;
+      const core = object3D.getWorldPosition(_orbitCore);
+      _orbitPos.set(
+        Math.sin(bloomOrbitYaw) * Math.cos(bloomOrbitPitch),
+        Math.sin(bloomOrbitPitch),
+        Math.cos(bloomOrbitYaw) * Math.cos(bloomOrbitPitch),
+      ).multiplyScalar(bloomOrbitDist).add(core);
+      camera.position.copy(_orbitPos);
+      camera.lookAt(core);
     }
     const P = bloomProgress;
     updateBloomDust(dt, P);
@@ -2653,15 +2401,14 @@ export function createCosmicAetherCube(options = {}) {
     const stableK = jsSmooth(BLOOM_PROGRESS.POSITION_END, 1.0, P);
     // 稳定后整体缓慢旋转（周期 24s）
     if (bloomState === 'STABLE') bloomRing += dt * (Math.PI * 2 / 24);
-    // 分支：差异化电弧 + 火花 + 能量方块
+    // 分支：差异化粒子流 + 星云
     bloomFaces.forEach((f, i) => {
       const hover = bloomHover === i ? 1 : 0;
-      // 方块从中心沿方向滑出
+      // 星云从中心沿方向滑出
       const boxPos = f.dir.clone().multiplyScalar(f.tipDist * growK);
-      f.box.position.copy(boxPos);
       f.hit.position.copy(boxPos);
-      // 晶体朝向：展开动画期间面向相机，稳定后切换为自由 3D 翻滚（天体式自旋，各轴周期 9-20s，bloomPhase 驱动）
-      const camDir = _bloomCamDir.copy(camera.position).sub(_bloomBoxPos.setFromMatrixPosition(f.box.matrixWorld)).normalize();
+      // 星云朝向：展开动画期间面向相机，稳定后切换为自由 3D 翻滚（天体式自旋，各轴周期 9-20s，bloomPhase 驱动）
+      const camDir = _bloomCamDir.copy(camera.position).sub(_bloomBoxPos.copy(boxPos)).normalize();
       const tumbleK = jsSmooth(BLOOM_PROGRESS.POSITION_END, 1.0, P);
       _bloomCamQ.setFromUnitVectors(_bloomZAxis, camDir);
       const tsp = BRANCH_TUMBLE[i];
@@ -2672,29 +2419,24 @@ export function createCosmicAetherCube(options = {}) {
         'XYZ',
       );
       _bloomSpinQ.setFromEuler(_bloomEuler);
-      f.box.quaternion.copy(_bloomCamQ).slerp(_bloomSpinQ, tumbleK);
-      f.box.scale.setScalar(f.boxSize * (1 + hover * 0.12) * (0.5 + 0.5 * growK));
-      const bu = f.box.material.uniforms;
-      bu.uTime.value = bloomPhase;
-      bu.uHover.value = hover;
-      bu.uPulse.value = 0.8 + 0.2 * Math.sin(bloomPhase * 1.2 + f.phase);
-      bu.uOpacity.value = bloomOpacity;
-      // 发光边线 + 表面光尘
-      if (f.boxEdges) {
-        const eu = f.boxEdges.material.uniforms;
-        eu.uTime.value = bloomPhase;
-        eu.uPulse.value = bu.uPulse.value;
-        eu.uOpacity.value = bloomOpacity;
-      }
-      if (f.surfaceDust) f.surfaceDust.material.uniforms.uOpacity.value = bloomOpacity;
-      // 内部星云球
+      const nebulaQ = _bloomCamQ.clone().slerp(_bloomSpinQ, tumbleK);
+      // 星云球（球形立体，5 种宇宙景观 shader）
       f.nebula.position.copy(boxPos);
-      f.nebula.quaternion.copy(f.box.quaternion);
+      f.nebula.quaternion.copy(nebulaQ);
       f.nebula.scale.setScalar(f.boxSize * (1 + hover * 0.15) * (0.5 + 0.5 * growK));
       const nu = f.nebula.material.uniforms;
       nu.uTime.value = bloomPhase;
-      nu.uOpacity.value = bloomOpacity;
-      // 电弧：差异化束（白芯 + 主色 + 分叉 + 液流），从核心边缘发出
+      nu.uOpacity.value = bloomOpacity * 0.85;
+      // 星云云团（点云环绕，每分支一种形态，随星云球同旋）
+      if (f.cloud) {
+        f.cloud.position.copy(boxPos);
+        f.cloud.quaternion.copy(nebulaQ);
+        f.cloud.scale.setScalar(f.boxSize * f.cloudScale * (1 + hover * 0.12) * (0.5 + 0.5 * growK));
+        const cu = f.cloud.material.uniforms;
+        cu.uTime.value = bloomPhase;
+        cu.uOpacity.value = growK * bloomOpacity * (0.8 + 0.2 * Math.sin(bloomPhase * 2 + f.phase));
+      }
+      // 电弧：差异化蜿蜒路径（从核心边缘发出，粒子沿曲线由晶体流向核心），每 2 帧重建
       const boltFrom = boxPos.clone().setLength(Math.max(size * 0.46 * bloomScale, boxPos.length() * 0.14));
       const boltTo = boxPos;
       f.bolts.forEach((bt) => {
@@ -2702,59 +2444,33 @@ export function createCosmicAetherCube(options = {}) {
           generateBolt(boltFrom, boltTo, ARC_SEGS, bt.amp, bt.positions, bloomPhase * bt.freq, bt.seed + i * 13.7);
         }
       });
-      // 电弧根部光晕（柔和光球，替代折线闪电；随分支位置移动，始终朝相机）
+      // 粒子发射口光晕（粒子从晶体端出发，光晕移到晶体端，始终朝相机）
       if (f.arcGlow) {
         const ag = f.arcGlow;
         ag.visible = bloomOpacity > 0.05;
-        ag.position.copy(boltFrom);
+        ag.position.copy(boxPos);
         if (camera) ag.quaternion.copy(camera.quaternion);
         ag.material.uniforms.uTime.value = bloomPhase;
         ag.material.uniforms.uOpacity.value = growK * bloomOpacity * (1 + hover * 0.4);
       }
-      // 等离子主弧管：以平滑弧路径填充扭曲管（固定拓扑，低频重建）
-      if (rebuildArc) {
-        const coreArr = f.bolts[0].positions;
-        const pathPts = [];
-        for (let s = 0; s <= ARC_SEGS; s++) {
-          pathPts.push(new THREE.Vector3(coreArr[s*3], coreArr[s*3+1], coreArr[s*3+2]));
-        }
-        const pathCurve = new THREE.CatmullRomCurve3(pathPts);
-        updateTube(f.plasmaTube.geometry, pathCurve, 14, 5, size * 0.20 * (1 + hover * 0.25));
-      }
-      const pu = f.plasmaTube.material.uniforms;
-      pu.uTime.value = bloomPhase;
-      pu.uGrow.value = growK;
-      pu.uHover.value = hover;
-      pu.uOpacity.value = bloomOpacity * 0.6;
-      // 分叉细管（低频重建）
-      f.forkTubes.forEach((ft, k) => {
-        if (rebuildArc) {
-          const forkFrom = boxPos.clone().multiplyScalar(0.38 + k * 0.06);
-          const forkTo = boxPos.clone().multiplyScalar(0.62 + k * 0.08);
-          const fpts = new Float32Array((8 + 1) * 3);
-          generateBolt(forkFrom, forkTo, 8, size * 0.5, fpts, bloomPhase * 6 + k, f.bolts[0].seed + k * 3.1);
-          const fcurve = new THREE.CatmullRomCurve3(
-            Array.from({ length: 9 }, (_, s) => new THREE.Vector3(fpts[s*3], fpts[s*3+1], fpts[s*3+2])),
-          );
-          updateTube(ft.geometry, fcurve, 7, 4, size * 0.10);
-        }
-        const fu = ft.material.uniforms;
-        fu.uTime.value = bloomPhase;
-        fu.uGrow.value = growK;
-        fu.uOpacity.value = bloomOpacity * 0.5;
-      });
-      // 火花粒子流：沿电弧路径双向流动 + 到达端扩散爆发（0.3s 淡出）
+      // 高能粒子流：沿弧线 t=1→0 从晶体流向核心，越靠近核心越快越白越小，到核心 burst 吸收
       const sparkPath = f.bolts[0].positions;
       const sparkPosArr = f.sparkGeo.attributes.position.array;
       const sparkSizeArr = f.sparkGeo.attributes.aSize.array;
       const sparkColArr = f.sparkGeo.attributes.aColor.array;
       for (let s = 0; s < f.sparkData.length; s++) {
         const d = f.sparkData[s];
-        d.t += dt * d.speed * d.dir * 0.14;
-        if (d.t > 1) { d.t -= 1; d.burst = 0.3; d.off = (random() - 0.5) * 0.5; }
-        if (d.t < 0) { d.t += 1; d.burst = 0.3; d.off = (random() - 0.5) * 0.5; }
-        if (d.burst > 0) d.burst -= dt;
-        // 沿主弧路径插值
+        d.t += dt * d.speed * (2 - d.t) * 0.14 * d.dir;
+        if (d.t <= 0) {
+          if (d.burst > 0) {
+            d.burst -= dt;
+            if (d.burst <= 0) { d.t = 1; d.burst = 0; d.off = (random() - 0.5) * 0.5; }
+          } else {
+            d.burst = 0.3;
+            d.t = 0;
+          }
+        }
+        // 沿主弧路径插值（t=1 晶体端 → t=0 核心）
         const ft = d.t * ARC_SEGS;
         const i0 = Math.min(Math.floor(ft), ARC_SEGS);
         const i1 = Math.min(i0 + 1, ARC_SEGS);
@@ -2762,18 +2478,21 @@ export function createCosmicAetherCube(options = {}) {
         const bx = sparkPath[i0*3] * (1 - frac) + sparkPath[i1*3] * frac;
         const by = sparkPath[i0*3+1] * (1 - frac) + sparkPath[i1*3+1] * frac;
         const bz = sparkPath[i0*3+2] * (1 - frac) + sparkPath[i1*3+2] * frac;
-        // 爆发扩散（到达端时向外膨胀）
+        // 靠近核心：加速 + 转白 + 收缩（吸收感）
+        const coreK = Math.max(0, 1 - d.t / 0.22);
         const burstK = d.burst > 0 ? d.burst / 0.3 : 0;
-        // 径向漂移（粒子在管内/表面浮动）
-        const rad = size * (0.05 + Math.abs(d.off) * 0.12) * (1 + burstK * 2.2);
+        const rad = size * (0.05 + Math.abs(d.off) * 0.10) * (1 - coreK * 0.5);
         const ang = bloomPhase * 2.5 + d.phase * 6.28;
-        sparkPosArr[s*3] = bx + Math.cos(ang) * rad * (1 + burstK * 3);
-        sparkPosArr[s*3+1] = by + Math.sin(ang) * rad * (1 + burstK * 3);
-        sparkPosArr[s*3+2] = bz + Math.sin(ang * 1.3) * rad * 0.5 * (1 + burstK * 3);
-        sparkSizeArr[s] = d.size * (1 + burstK * 2.5);
-        // 爆发瞬间转白
-        const bcol = d.white ? 0.85 : f.style.tint[0];
-        sparkColArr[s*3] = Math.max(sparkColArr[s*3], bcol * (1 - burstK * 0.3));
+        sparkPosArr[s*3] = bx + Math.cos(ang) * rad;
+        sparkPosArr[s*3+1] = by + Math.sin(ang) * rad;
+        sparkPosArr[s*3+2] = bz + Math.sin(ang * 1.3) * rad * 0.5;
+        sparkSizeArr[s] = d.size * (1 - coreK * 0.55) * (1 + burstK * 0.8);
+        const whiteK = Math.max(coreK, burstK);
+        const invW = 1 - whiteK;
+        const tintC = f.style.tint;
+        sparkColArr[s*3] = tintC[0] * invW + whiteK;
+        sparkColArr[s*3+1] = tintC[1] * invW + whiteK;
+        sparkColArr[s*3+2] = tintC[2] * invW + whiteK;
       }
       f.sparkGeo.attributes.position.needsUpdate = true;
       f.sparkGeo.attributes.aSize.needsUpdate = true;
@@ -2879,6 +2598,7 @@ export function createCosmicAetherCube(options = {}) {
     }
     if (opacity <= 0.005 && opacityTarget === 0) {
       sharedUniforms.uOpacity.value = 0;
+      coreOpacity.value = 0;
       if (bloomActive) updateBloom(dt, camera); // 花朵动画独立驱动，不受主魔方淡出影响
       return;
     }
@@ -2919,8 +2639,24 @@ export function createCosmicAetherCube(options = {}) {
       object3D.position.copy(tmpVec);
       driftVel(tau, tmpVel);
       trailAnchor.position.copy(object3D.position).negate();
+      // 距离衰减：相机贴近核心三盒（壳半尺寸 1.35 倍阈值内）时平滑降透明度，防深色玻璃壁遮屏
+      if (camera) {
+        const shellHalf = size * 1.07;
+        const d = camera.position.distanceTo(object3D.position);
+        coreFadeTarget = Math.max(0, Math.min(1, (d - shellHalf * 0.85) / (shellHalf * 1.35 - shellHalf * 0.85)));
+      }
     } else {
       tmpVel.set(0, 0, 0);
+      coreFadeTarget = 0;
+    }
+    coreFadeK += (coreFadeTarget - coreFadeK) * Math.min(1, dt * 2.5);
+    if (Math.abs(coreFadeTarget - coreFadeK) < 0.01) coreFadeK = coreFadeTarget;
+    coreOpacity.value = opacity * coreFadeK;
+    if (!bloomActive) {
+      const boxesVisible = opacity > 0.005 && coreFadeK > 0.02;
+      if (nebula.visible !== boxesVisible) nebula.visible = boxesVisible;
+      if (shellBack.visible !== boxesVisible) shellBack.visible = boxesVisible;
+      if (shellFront.visible !== boxesVisible) shellFront.visible = boxesVisible;
     }
 
     const wx = (0.30 * Math.sin(0.31 * tau) + 0.16 * Math.sin(0.83 * tau + 1.7)) * motionScale;
@@ -3037,6 +2773,20 @@ export function createCosmicAetherCube(options = {}) {
     },
     setBloomHover(index) {
       bloomHover = Number.isInteger(index) ? index : -1;
+    },
+    beginBloomOrbit() {
+      bloomOrbitDragging = true;
+    },
+    bloomOrbitDrag(dx, dy) {
+      if (bloomState !== 'STABLE') return;
+      bloomOrbitYaw -= dx * 0.005;
+      bloomOrbitPitch = Math.max(-1.25, Math.min(1.25, bloomOrbitPitch - dy * 0.005));
+    },
+    endBloomOrbit() {
+      bloomOrbitDragging = false;
+    },
+    isBloomOrbitActive() {
+      return bloomState === 'STABLE';
     },
     pickChapter(index) {
       const idx = Number(index);
