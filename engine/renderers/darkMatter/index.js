@@ -6,6 +6,7 @@ export { createSharpCosmicWeb } from './SharpCosmicWeb.js';
 export { createSharpSpiralGalaxy } from './SharpSpiralGalaxy.js';
 export { createRibbonNebulaClusters } from './RibbonNebulaClusters.js';
 export { createHexScanWave } from './HexScanWave.js';
+export { createCosmicAetherCube } from './CosmicAetherCube.js';
 export {
   QUALITY_BUDGETS,
   MOBILE_CAP,

@@ -18,9 +18,11 @@ export class SpatialMemoryCamera {
     this.enabled = options.enabled !== false;
     this.rotateSpeed = options.rotateSpeed ?? 0.004;
     this.zoomSpeed = options.zoomSpeed ?? 0.0015;
+    this.spiralRate = options.spiralRate ?? 0;
     this.minPitch = options.minPitch ?? -1.25; this.maxPitch = options.maxPitch ?? 1.25;
     this.minDistance = options.minDistance ?? 3; this.maxDistance = options.maxDistance ?? 80;
     this.yaw = options.yaw ?? 0; this.pitch = options.pitch ?? 0.12; this.distance = options.distance ?? 18;
+    this.baseDistance = this.distance;
     this.targetYaw = this.yaw; this.targetPitch = this.pitch; this.targetDistance = this.distance;
     this.damping = options.damping ?? 10;
     this.target = new THREE.Vector3(); this.target.copy(options.target || new THREE.Vector3());
@@ -168,6 +170,15 @@ export class SpatialMemoryCamera {
     this.camera.quaternion.setFromRotationMatrix(this._lookMatrix); return this;
   }
 
+  _setTargetDistance(distance) {
+    const clamped = clamp(distance, this.minDistance, this.maxDistance);
+    if (this.spiralRate && clamped !== this.targetDistance) {
+      this.targetYaw += Math.log(clamped / Math.max(1e-6, this.targetDistance)) * this.spiralRate;
+    }
+    this.targetDistance = clamped;
+    return clamped;
+  }
+
   onDragStart() { if (!this.enabled) return false; this._dragging = true; this.state = SPATIAL_CAMERA_STATES.ORBITING; return true; }
   onDrag(deltaX, deltaY) {
     if (!this.enabled || !this._dragging) return false;
@@ -177,16 +188,33 @@ export class SpatialMemoryCamera {
   onDragEnd() { this._dragging = false; if (this.state === SPATIAL_CAMERA_STATES.ORBITING) this.state = SPATIAL_CAMERA_STATES.OVERVIEW; }
   onScroll(deltaY) {
     if (!this.enabled) return false;
-    this.targetDistance = clamp(this.targetDistance * Math.exp(deltaY * this.zoomSpeed), this.minDistance, this.maxDistance); return true;
+    this._setTargetDistance(this.targetDistance * Math.exp(deltaY * this.zoomSpeed)); return true;
+  }
+  zoomBy(factor) {
+    if (!this.enabled || !Number.isFinite(factor) || factor <= 0) return false;
+    this._setTargetDistance(this.targetDistance / factor);
+    return true;
+  }
+  resetZoom() {
+    if (!this.enabled) return false;
+    this.targetDistance = this.baseDistance;
+    return true;
   }
   onPinchStart(distance) { this._pinchDistance = Math.max(1, distance); return this.enabled; }
   onPinch(distanceOrScale) {
     if (!this.enabled) return false;
     const scale = this._pinchDistance > 0 ? distanceOrScale / this._pinchDistance : distanceOrScale;
-    if (scale > 0) this.targetDistance = clamp(this.targetDistance / scale, this.minDistance, this.maxDistance);
+    if (scale > 0) this._setTargetDistance(this.targetDistance / scale);
     this._pinchDistance = Math.max(1, distanceOrScale); return true;
   }
   onPinchEnd() { this._pinchDistance = 0; }
+
+  swim(amount, bounds = { min: -780, max: 780 }) {
+    if (!this.enabled || !Number.isFinite(amount)) return false;
+    this.target.x = clamp(this.target.x + amount, bounds.min ?? -780, bounds.max ?? 780);
+    this._setOrbitDestination();
+    return true;
+  }
 
   update(deltaTime) {
     const dt = Math.min(Math.max(deltaTime || 0, 0), 0.1);

@@ -1,10 +1,10 @@
 const RendererRegistry = {
   darkMatter: async () => {
-    const { DarkMatterRenderer } = await import('../renderers/DarkMatterRenderer.js?v=m8-v3-2');
+    const { DarkMatterRenderer } = await import('../renderers/DarkMatterRenderer.js?v=m8-v7-04');
     return DarkMatterRenderer;
   },
   redshift: async () => {
-    const { RedshiftRenderer } = await import('../renderers/RedshiftRenderer.js');
+const { RedshiftRenderer } = await import('../renderers/RedshiftRenderer.js?v=m9-cosmicweb-13');
     return RedshiftRenderer;
   },
   eventHorizon: async () => {
@@ -110,7 +110,7 @@ export class SceneRouter {
 
     switch (eventType) {
       case 'scroll':
-        this.currentScene.onScroll(data.deltaY, data.deltaX);
+        this.currentScene.onScroll(data.deltaY, data.deltaX, data.shiftKey === true);
         break;
       case 'dragStart':
         this.currentScene.onDragStart(data.x, data.y);
@@ -132,7 +132,7 @@ export class SceneRouter {
         this.currentScene.onTap(data.x, data.y);
         break;
       case 'pinch':
-        this.currentScene.onPinch(data.scale, data.centerX, data.centerY, data.phase);
+        this.currentScene.onPinch(data.scale, data.centerX, data.centerY, data.phase, data.centerYDelta);
         break;
       case 'longPress':
         if (typeof this.currentScene.onLongPress === 'function') {

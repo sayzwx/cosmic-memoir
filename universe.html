@@ -150,7 +150,7 @@
   <canvas
     id="main-canvas"
     tabindex="0"
-    aria-label="暗物质宇宙网晶体场景。拖动旋转视角，滚轮缩放；W S 前后移动，A D 环绕，Enter 聚焦晶体，Space 扫描空间，Escape 返回总览。最终奇点需要深入缩放才能发现。"
+    aria-label="暗物质宇宙网晶体场景。拖动旋转视角，滚轮缩放；W S 前后移动，A D 环绕，Enter 聚焦晶体；聚焦后按 Space 展开主题照片，Enter 锚定记忆，Escape 返回总览。最终奇点需要深入缩放才能发现。"
   ></canvas>
 
   <div id="ui-overlay">
@@ -193,14 +193,113 @@
       <p id="m8-entity-body" class="m8-spatial__body"></p>
       <p id="m8-status" class="m8-spatial__status" role="status" aria-live="polite">移动视角，将记忆置于准星中央。</p>
     </div>
+    <div id="m8-read-particles" class="m8-spatial__read-particles" aria-hidden="true"></div>
+    <p id="m8-close-hint" class="m8-spatial__close-hint" aria-hidden="true">向下滑动关闭</p>
     <div class="m8-spatial__count" aria-label="晶体探索进度">
       <p id="m8-entity-index" class="m8-spatial__index">晶体 0 / 5</p>
       <div id="m8-progress" class="m8-spatial__progress" aria-hidden="true"></div>
     </div>
     <button id="m8-anchor-action" class="m8-spatial__hint" type="button" disabled>选择一枚晶体</button>
-    <button id="m8-return-overview" class="m8-spatial__return" type="button"><span class="m8-spatial__hex" aria-hidden="true">⬡</span> 返回记忆总览</button>
     <ol id="m8-entity-list" class="m8-spatial__sr-list" aria-label="五枚空间记忆晶体"></ol>
   </section>
+
+  <section id="m9-experience" class="m9-spatial" aria-hidden="true" inert aria-label="M9 哈勃深空场，数百星系的膨胀退行、星云柱与五处引力透镜异常的光谱显影场">
+    <div class="m9-spatial__spectrum" aria-hidden="true">
+      <div class="m9-spatial__spectrum-marker"></div>
+    </div>
+    <header class="m9-spatial__heading">
+      <h2 id="m9-chapter" class="m9-spatial__chapter">第一章 · 哈勃深空</h2>
+      <p id="m9-age" class="m9-spatial__age">蓝移之侧 · 近场星群</p>
+    </header>
+    <div class="m9-spatial__caption">
+      <p id="m9-panel-title" class="m9-spatial__panel-title"></p>
+      <p id="m9-panel-body" class="m9-spatial__panel-body"></p>
+      <p id="m9-status" class="m9-spatial__status" role="status" aria-live="polite">W S 前后飞行，A D 平移；拖动转向，滚轮望远镜缩放；按住空格进入光谱分析。</p>
+    </div>
+    <div class="m9-spatial__count" aria-label="光谱残影进度">
+      <p class="m9-spatial__count-label">残影</p>
+      <div id="m9-remnant-count" class="m9-spatial__remnants" aria-hidden="true"></div>
+    </div>
+    <p id="m9-peculiar-count" class="m9-spatial__peculiar">本动星体 0 / 8</p>
+    <div class="m9-spatial__zoom" role="group" aria-label="场景缩放">
+      <button id="m9-zoom-in" class="m9-spatial__zoom-btn" type="button" aria-label="放大" title="放大（+）">+</button>
+      <button id="m9-zoom-reset" class="m9-spatial__zoom-btn" type="button" aria-label="重置缩放" title="重置缩放（0）">1:1</button>
+      <button id="m9-zoom-out" class="m9-spatial__zoom-btn" type="button" aria-label="缩小" title="缩小（-）">−</button>
+    </div>
+    <div id="m9-joystick" class="m9-spatial__joystick" aria-hidden="true">
+      <div class="m9-spatial__joystick-knob" aria-hidden="true"></div>
+    </div>
+    <ol id="m9-remnant-list" class="m9-spatial__sr-list" aria-label="五段光谱残影"></ol>
+  </section>
+
+  <div id="chapter-dock" class="chapter-dock" aria-hidden="true" inert>
+    <div class="chapter-dock__orbit" aria-hidden="true"></div>
+    <div class="chapter-dock__hull">
+      <button id="dock-prev" class="chapter-dock__nav chapter-dock__nav--prev" type="button" aria-label="回到上一章">
+        <svg class="chapter-dock__wing" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7"/></svg>
+        <span class="chapter-dock__cmd"><small>PREV</small><b id="dock-prev-name">上一章</b></span>
+      </button>
+      <div class="chapter-dock__core">
+        <p class="chapter-dock__label" id="dock-label">本章探索完成</p>
+        <p class="chapter-dock__hint">选择航向，继续旅程</p>
+      </div>
+      <button id="dock-next" class="chapter-dock__nav chapter-dock__nav--next" type="button" aria-label="进入下一章">
+        <span class="chapter-dock__cmd"><small>NEXT</small><b id="dock-next-name">下一章</b></span>
+        <svg class="chapter-dock__wing" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/></svg>
+      </button>
+    </div>
+    <div class="chapter-dock__engine" aria-hidden="true"><i></i><i></i><i></i></div>
+  </div>
+
+  <!-- 全息航路屏：点击宇宙魔方后弹出，电影式全息电子屏 -->
+  <div id="jump-hologram" class="jump-holo" aria-hidden="true" inert>
+    <div class="jump-holo__backdrop" data-close-holo></div>
+    <div class="jump-holo__panel" role="dialog" aria-modal="true" aria-label="星际航路选择">
+      <div class="jump-holo__scanline" aria-hidden="true"></div>
+      <header class="jump-holo__header">
+        <p class="jump-holo__kicker">COSMIC AETHER · 宇宙魔方</p>
+        <h2 class="jump-holo__title">选择航路</h2>
+        <p class="jump-holo__sub">能量核心已锁定，跃迁引擎就绪</p>
+      </header>
+      <div class="jump-holo__routes">
+        <button class="jump-route" type="button" data-holo-target="1" data-enabled="true">
+          <span class="jump-route__code">M9</span>
+          <span class="jump-route__meta">
+            <b class="jump-route__name">第一章 · 红移</b>
+            <small class="jump-route__desc">蓝移之侧 · 近场星群</small>
+          </span>
+          <span class="jump-route__status is-live">可跳转</span>
+        </button>
+        <button class="jump-route" type="button" data-holo-target="2" data-enabled="false">
+          <span class="jump-route__code">M10</span>
+          <span class="jump-route__meta">
+            <b class="jump-route__name">第二章 · 事件视界</b>
+            <small class="jump-route__desc">航路尚未开通</small>
+          </span>
+          <span class="jump-route__status is-locked">未开放</span>
+        </button>
+        <button class="jump-route" type="button" data-holo-target="3" data-enabled="false">
+          <span class="jump-route__code">M11</span>
+          <span class="jump-route__meta">
+            <b class="jump-route__name">第三章 · 洛希极限</b>
+            <small class="jump-route__desc">航路尚未开通</small>
+          </span>
+          <span class="jump-route__status is-locked">未开放</span>
+        </button>
+        <button class="jump-route" type="button" data-holo-target="4" data-enabled="false">
+          <span class="jump-route__code">M12</span>
+          <span class="jump-route__meta">
+            <b class="jump-route__name">终章 · 引力波</b>
+            <small class="jump-route__desc">航路尚未开通</small>
+          </span>
+          <span class="jump-route__status is-locked">未开放</span>
+        </button>
+      </div>
+      <footer class="jump-holo__footer">
+        <button class="jump-holo__cancel" type="button" data-close-holo>取消 · 返回巡航</button>
+      </footer>
+    </div>
+  </div>
 
   <div id="loading-screen">
     <div id="loading-stars"></div>

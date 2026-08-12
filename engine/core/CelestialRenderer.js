@@ -71,10 +71,20 @@ export class CelestialRenderer {
     const deltaTime = this.clock.getDelta();
     const elapsedTime = this.clock.getElapsedTime();
 
-    this.update(deltaTime, elapsedTime);
-    this.renderer.render(this.scene, this.camera);
-
-    this.animationId = requestAnimationFrame(this._renderFrameBound);
+    // A throw inside update/render must not kill the loop: rAF is re-armed in
+    // finally, otherwise one bad frame freezes the canvas forever (the symptom
+    // is "picture stuck" while isActive stays true).
+    try {
+      this.update(deltaTime, elapsedTime);
+      this.renderer.render(this.scene, this.camera);
+    } catch (error) {
+      this._frameErrorCount = (this._frameErrorCount || 0) + 1;
+      if (this._frameErrorCount <= 3) console.error('[renderFrame]', error);
+    } finally {
+      if (this.isActive) {
+        this.animationId = requestAnimationFrame(this._renderFrameBound);
+      }
+    }
   }
 
   start() {
