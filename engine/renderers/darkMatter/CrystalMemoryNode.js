@@ -12,6 +12,13 @@ import {
   ENERGY_VERTEX,
   ENERGY_FRAGMENT,
 } from "./CrystalMemoryNodeShaders.js";
+// 行星锚点暗影面：从顶部（靠近晶体一侧）向地平线渐暗的"暗影行星"球冠，
+// 替代原来的半透明深色双面球壳（视觉上像倒扣的玻璃罩）。
+const PLANET_SHADOW_VERTEX = `varying vec3 vLocal;varying vec3 vNormal;varying vec3 vView;void main(){  vLocal=position;  vec4 mv=modelViewMatrix*vec4(position,1.0);  vNormal=normalize(normalMatrix*normal);  vView=normalize(-mv.xyz);  gl_Position=projectionMatrix*mv;}`;
+const PLANET_SHADOW_FRAGMENT = `uniform float uOpacity;varying vec3 vLocal;varying vec3 vNormal;varying vec3 vView;void main(){  float t=smoothstep(-0.25,0.92,vLocal.y/length(vLocal));  float facing=clamp(abs(dot(normalize(vNormal),normalize(vView))),0.0,1.0);  float rim=pow(1.0-facing,2.0);  vec3 deep=vec3(0.010,0.024,0.052);  vec3 top=vec3(0.055,0.130,0.280);  vec3 col=mix(deep,top,t*0.7);  col+=top*rim*0.5;  float alpha=clamp(uOpacity*(0.5+t*0.38+rim*0.30),0.0,1.0);  gl_FragColor=vec4(col,alpha);}`;
+// 最终奇点片元：中心透亮暗核（可见背后星光）+ fresnel 亮边，
+// 替代原 shader 中近纯黑、alpha≈0.92 的"黑块"分支（uVariant>3.5）。
+const FINAL_CRYSTAL_FRAGMENT = `uniform vec3 uHotColor;uniform float uTime,uEnergy,uFocus,uCapture,uOpacity;varying vec3 vNormal,vView,vLocal;varying float vShard;void main(){  float facing=clamp(abs(dot(normalize(vNormal),normalize(vView))),0.0,1.0);  float fresnel=pow(1.0-facing,2.6);  float swirl=0.5+0.5*sin(dot(vLocal,vec3(2.8,8.9,-3.1))+uTime*1.6+vShard*4.0);  float caustic=0.5+0.5*sin(dot(vLocal,vec3(5.1,-3.7,6.4))+uTime*.85+vShard*2.6);  float core=pow(max(0.0,1.0-length(vLocal)*1.35),1.5);  float energy=clamp(uEnergy+uFocus*.42+uCapture*.25,0.0,1.35);  vec3 rim=uHotColor*(1.0+0.35*caustic);  vec3 dark=vec3(0.003,0.006,0.018);  vec3 base=mix(rim,dark,smoothstep(0.15,0.75,core));  base+=rim*(fresnel*.8+core*.3*swirl+energy*.12);  base+=uHotColor*0.25*pow(1.0-facing,1.5);  float alpha=clamp(uOpacity*(0.12+fresnel*.95+core*.28*(0.35+0.65*swirl)+energy*.1),0.0,1.0);  gl_FragColor=vec4(base,alpha);}`;
 export const CRYSTAL_TYPES = Object.freeze({
   CORE_PRISM: "corePrism",
   TWIN_LENS: "twinLens",
@@ -196,7 +203,7 @@ export class CrystalMemoryNode extends MemoryCarrier {
       hot = new THREE.Color(options.hotColor ?? 0x82eaff);
     if (this.crystalType === CRYSTAL_TYPES.FINAL_SINGULARITY) {
       color.set(0x000000);
-      hot.set(0x090b14);
+      hot.set(0x2b4a8e);
     }
     this.visuals = new THREE.Group();
     this.shellGroup = new THREE.Group();
@@ -217,16 +224,19 @@ export class CrystalMemoryNode extends MemoryCarrier {
       uOpacity: {
         value:
           options.crystalOpacity ??
-          (this.crystalType === CRYSTAL_TYPES.FINAL_SINGULARITY ? 1 : 0.84),
+          (this.crystalType === CRYSTAL_TYPES.FINAL_SINGULARITY ? 0.72 : 0.84),
       },
     };
     this.baseCrystalOpacity = this.crystalUniforms.uOpacity.value;
     const crystalMaterial = new THREE.ShaderMaterial({
       uniforms: this.crystalUniforms,
       vertexShader: CRYSTAL_VERTEX,
-      fragmentShader: CRYSTAL_FRAGMENT,
+      fragmentShader:
+        this.crystalType === CRYSTAL_TYPES.FINAL_SINGULARITY
+          ? FINAL_CRYSTAL_FRAGMENT
+          : CRYSTAL_FRAGMENT,
       transparent: true,
-      depthWrite: this.crystalType === CRYSTAL_TYPES.FINAL_SINGULARITY,
+      depthWrite: false,
       side: THREE.DoubleSide,
       extensions: { derivatives: true },
     });
@@ -234,6 +244,7 @@ export class CrystalMemoryNode extends MemoryCarrier {
       crystalGeometry(this.crystalType, size, this.quality),
       crystalMaterial,
     );
+    this.crystal.renderOrder = 1;
     this.shellGroup.add(this.crystal);
     if (this.crystalType === CRYSTAL_TYPES.TWIN_LENS)
       this._buildTwin(size, hot);
@@ -259,6 +270,7 @@ export class CrystalMemoryNode extends MemoryCarrier {
     );
     this.energySurface.visible =
       this.crystalType !== CRYSTAL_TYPES.FINAL_SINGULARITY;
+    this.energySurface.renderOrder = 2;
     this.shellGroup.add(this.energySurface);
     this._buildGlow();
     if (this.crystalType === CRYSTAL_TYPES.PLANET_ANCHOR)
@@ -537,6 +549,8 @@ export class CrystalMemoryNode extends MemoryCarrier {
     this.optionalDetails.push(this.twinOrbit);
   }
   _buildPlanetRim(size, hot) {
+    // 暗影行星：顶部受晶体光照微亮、向下渐暗的单面球冠，
+    // 不再用双面半透明深色球壳（原来像倒扣的玻璃罩）。
     this.planetSurface = new THREE.Mesh(
       new THREE.SphereGeometry(
         size * 2.18,
@@ -547,12 +561,13 @@ export class CrystalMemoryNode extends MemoryCarrier {
         0,
         Math.PI * 0.56,
       ),
-      new THREE.MeshBasicMaterial({
-        color: 0x071426,
+      new THREE.ShaderMaterial({
+        uniforms: { uOpacity: { value: 0.28 } },
+        vertexShader: PLANET_SHADOW_VERTEX,
+        fragmentShader: PLANET_SHADOW_FRAGMENT,
         transparent: true,
-        opacity: 0.42,
         depthWrite: false,
-        side: THREE.DoubleSide,
+        side: THREE.FrontSide,
       }),
     );
     this.planetSurface.position.set(0, -size * 2.35, -size * 0.8);
@@ -1032,7 +1047,7 @@ export class CrystalMemoryNode extends MemoryCarrier {
           this.elapsed * 0.3,
           this.elapsed * 0.11,
         );
-        this.innerSpace.material.opacity = 0.08 + absorption * 0.28;
+        this.innerSpace.material.opacity = 0.12 + absorption * 0.42;
       }
     }
     this._sync();

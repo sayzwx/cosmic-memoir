@@ -208,6 +208,7 @@ body.m8-active #nav-bar { opacity: 0; visibility: hidden; pointer-events: none; 
   top: max(1.5rem, env(safe-area-inset-top));
   left: max(1.5rem, env(safe-area-inset-left));
   max-width: min(30rem, 72vw);
+  display: none;
 }
 .m9-spatial__chapter {
   margin: 0;
@@ -222,6 +223,8 @@ body.m8-active #nav-bar { opacity: 0; visibility: hidden; pointer-events: none; 
   letter-spacing: .22em;
   transition: color .4s ease;
 }
+
+.m9-spatial__sr-list { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 
 .m9-spatial__caption {
   position: absolute;
@@ -504,4 +507,212 @@ body.m9-active .m9-spatial__age { color: var(--m9-accent); }
 
 @media (prefers-reduced-motion: reduce) {
   .chapter-dock, .chapter-dock__engine i { transition-duration: .01ms !important; animation: none !important; }
+}
+
+/* ============ 全息航路屏 ============ */
+.jump-holo {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .35s ease;
+}
+.jump-holo.is-open {
+  opacity: 1;
+  pointer-events: auto;
+}
+.jump-holo__backdrop {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse at 50% 42%, rgba(10,20,48,.62), rgba(2,4,14,.88));
+  backdrop-filter: blur(3px);
+}
+.jump-holo__panel {
+  position: relative;
+  width: min(560px, 92vw);
+  padding: 2rem 2.2rem 1.6rem;
+  background: linear-gradient(160deg, rgba(16,34,66,.88), rgba(6,14,34,.94));
+  border: 1px solid rgba(122,190,255,.4);
+  border-radius: 10px;
+  box-shadow:
+    0 0 40px rgba(60,140,255,.22),
+    inset 0 0 60px rgba(40,110,220,.12),
+    0 0 0 1px rgba(122,190,255,.08);
+  clip-path: polygon(18px 0, calc(100% - 18px) 0, 100% 18px, 100% calc(100% - 18px), calc(100% - 18px) 100%, 18px 100%, 0 calc(100% - 18px), 0 18px);
+  animation: jumpHoloIn .45s cubic-bezier(.2,.9,.25,1.2) both;
+}
+@keyframes jumpHoloIn {
+  from { transform: translateY(18px) scale(.96); opacity: 0; }
+  to { transform: translateY(0) scale(1); opacity: 1; }
+}
+.jump-holo__scanline {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: .16;
+  background: repeating-linear-gradient(0deg, transparent 0 3px, rgba(150,220,255,.55) 3px 4px);
+  mix-blend-mode: screen;
+  animation: jumpHoloScan 7s linear infinite;
+}
+@keyframes jumpHoloScan {
+  from { background-position: 0 0; }
+  to { background-position: 0 120px; }
+}
+.jump-holo__panel::before,
+.jump-holo__panel::after {
+  content: "";
+  position: absolute;
+  width: 26px;
+  height: 26px;
+  border-color: rgba(150,225,255,.9);
+  border-style: solid;
+}
+.jump-holo__panel::before { top: 6px; left: 6px; border-width: 2px 0 0 2px; }
+.jump-holo__panel::after { bottom: 6px; right: 6px; border-width: 0 2px 2px 0; }
+.jump-holo__header {
+  text-align: center;
+  margin-bottom: 1.4rem;
+  padding-bottom: 1rem;
+  border-bottom: 1px solid rgba(122,190,255,.22);
+}
+.jump-holo__kicker {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: .66rem;
+  letter-spacing: .34em;
+  color: rgba(140,210,255,.75);
+  margin-bottom: .5rem;
+}
+.jump-holo__title {
+  font-family: 'Noto Serif SC', serif;
+  font-weight: 300;
+  font-size: 1.5rem;
+  letter-spacing: .3em;
+  color: #d8f0ff;
+  text-shadow: 0 0 18px rgba(90,180,255,.55);
+  margin-bottom: .35rem;
+}
+.jump-holo__sub {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: .68rem;
+  letter-spacing: .12em;
+  color: rgba(150,200,255,.55);
+}
+.jump-holo__routes {
+  display: flex;
+  flex-direction: column;
+  gap: .6rem;
+  margin-bottom: 1.3rem;
+}
+.jump-route {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  width: 100%;
+  padding: .85rem 1.05rem;
+  text-align: left;
+  color: #cfe8ff;
+  background: rgba(20,44,86,.45);
+  border: 1px solid rgba(110,175,240,.28);
+  border-radius: 6px;
+  cursor: pointer;
+  transition: border-color .22s ease, background .22s ease, box-shadow .22s ease, transform .16s ease;
+  font: inherit;
+}
+.jump-route:hover {
+  border-color: rgba(150,220,255,.75);
+  background: rgba(28,60,112,.6);
+  box-shadow: 0 0 22px rgba(80,160,255,.28), inset 0 0 24px rgba(80,160,255,.1);
+  transform: translateX(4px);
+}
+.jump-route__code {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: .9rem;
+  font-weight: 700;
+  color: #9fd8ff;
+  min-width: 2.4rem;
+  text-align: center;
+  padding: .3rem .4rem;
+  border: 1px solid rgba(130,200,255,.4);
+  border-radius: 4px;
+  background: rgba(40,90,160,.25);
+  text-shadow: 0 0 12px rgba(110,190,255,.8);
+}
+.jump-route__meta {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: .12rem;
+}
+.jump-route__name {
+  font-family: 'Noto Serif SC', serif;
+  font-weight: 400;
+  font-size: .95rem;
+  color: #dff2ff;
+}
+.jump-route__desc {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: .62rem;
+  letter-spacing: .1em;
+  color: rgba(150,200,255,.5);
+}
+.jump-route__status {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: .62rem;
+  letter-spacing: .14em;
+  padding: .24rem .5rem;
+  border-radius: 3px;
+  white-space: nowrap;
+}
+.jump-route__status.is-live {
+  color: #7dffc4;
+  border: 1px solid rgba(90,255,180,.4);
+  background: rgba(30,120,80,.2);
+  text-shadow: 0 0 10px rgba(90,255,180,.6);
+}
+.jump-route__status.is-locked {
+  color: rgba(150,180,215,.45);
+  border: 1px solid rgba(120,150,190,.25);
+  background: rgba(60,80,110,.15);
+}
+.jump-route[data-enabled="false"] {
+  cursor: not-allowed;
+  opacity: .62;
+  filter: saturate(.4);
+}
+.jump-route[data-enabled="false"]:hover {
+  border-color: rgba(120,150,190,.25);
+  background: rgba(20,44,86,.45);
+  box-shadow: none;
+  transform: none;
+}
+.jump-holo__footer {
+  display: flex;
+  justify-content: center;
+}
+.jump-holo__cancel {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: .68rem;
+  letter-spacing: .22em;
+  color: rgba(150,200,255,.65);
+  background: none;
+  border: none;
+  cursor: pointer;
+  padding: .5rem 1rem;
+  transition: color .2s ease, text-shadow .2s ease;
+}
+.jump-holo__cancel:hover {
+  color: #cfe8ff;
+  text-shadow: 0 0 12px rgba(110,190,255,.7);
+}
+@media (max-width: 720px) {
+  .jump-holo__panel { padding: 1.4rem 1.2rem 1.1rem; }
+  .jump-holo__title { font-size: 1.15rem; }
+  .jump-route { padding: .7rem .8rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .jump-holo__panel, .jump-holo__scanline { animation: none !important; }
 }

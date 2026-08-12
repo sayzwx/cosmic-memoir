@@ -84,7 +84,7 @@ export class FlightCamera {
   }
 
   rotateYaw(deltaX) {
-    this.yaw -= deltaX * this.rotateSpeed;
+    this.yaw += deltaX * this.rotateSpeed;
   }
 
   rotatePitch(deltaY) {
@@ -93,15 +93,24 @@ export class FlightCamera {
 
   onDragStart() {
     if (!this.enabled) return false;
+    this.cancelFocus();
     this._dragging = true;
     return true;
   }
 
   onDrag(deltaX, deltaY) {
     if (!this.enabled || !this._dragging) return false;
+    this.cancelFocus();
     const scale = this.reducedMotion ? 0.5 : 1;
-    this.rotateYaw(deltaX * scale);
-    this.rotatePitch(deltaY * scale);
+    // "指哪去哪": drag right -> the scene follows the finger (camera turns
+    // left, yaw decreases).
+    // M9 用户要求上下拖动反转：pitch 与水平 yaw 采用相反符号 —— drag down
+    // -> 场景向上滑（相机俯视、pitch 减小），drag up -> 场景向下滑（pitch 增大）。
+    // 注意：这与 M8 轨道机（SpatialMemoryCamera.onDrag）的约定有意不同，
+    // M8 保持"指哪去哪"原样，只有 M9 反转上下。
+    // Wheel warp / two-finger pinch are separate channels and stay untouched.
+    this.rotateYaw(-deltaX * scale);
+    this.rotatePitch(-deltaY * scale);
     return true;
   }
 
@@ -135,8 +144,58 @@ export class FlightCamera {
 
   onPinchEnd() {}
 
+  // Fixed-duration focus flight: the camera glides to a point directly in front
+  // of `target` (along the direction the camera was looking from) and locks its
+  // view exactly on the node — no drift, no overshoot. yaw/pitch are re-derived
+  // from the final view so manual drag continues seamlessly afterwards.
+  focusOn(target, options = {}) {
+    if (!this.enabled || !target) return false;
+    const dir = this.position.clone().sub(target);
+    if (dir.lengthSq() < 1e-6) dir.set(0, 0, 1);
+    dir.normalize();
+    const dist = Math.max(1, options.dist ?? 380);
+    this._focus = {
+      target: target.clone(),
+      dist,
+      duration: Math.max(0.35, options.duration ?? (this.reducedMotion ? 0.85 : 1.5)),
+      t: 0,
+      startPos: this.position.clone(),
+      goal: target.clone().addScaledVector(dir, dist)
+    };
+    this.velocity.set(0, 0, 0);
+    return true;
+  }
+
+  cancelFocus() {
+    this._focus = null;
+  }
+
+  get focusing() {
+    return Boolean(this._focus);
+  }
+
   update(deltaTime) {
     const dt = Math.min(Math.max(deltaTime || 0, 0), 0.05);
+    const focus = this._focus;
+
+    // focus flight takes over the camera entirely
+    if (focus) {
+      focus.t = Math.min(1, focus.t + dt / Math.max(0.001, focus.duration));
+      const k = focus.t * focus.t * (3.0 - 2.0 * focus.t);   // smoothstep ease
+      this.position.lerpVectors(focus.startPos, focus.goal, k);
+      this.velocity.set(0, 0, 0);
+      this._lookTarget.copy(focus.target);
+      this._lookMatrix.lookAt(this.position, this._lookTarget, this._up);
+      this.camera.quaternion.setFromRotationMatrix(this._lookMatrix);
+      // derive yaw/pitch from the locked view so post-focus drag is consistent
+      this._forward.copy(this._lookTarget).sub(this.position).normalize();
+      this.yaw = Math.atan2(this._forward.x, this._forward.z);
+      this.pitch = clamp(Math.asin(Math.max(-1, Math.min(1, this._forward.y))), this.minPitch, this.maxPitch);
+      this.camera.position.copy(this.position);
+      if (focus.t >= 1) this._focus = null;
+      return;
+    }
+
     this.getFlyingForward(this._forward);
     this._right.set(this._forward.z, 0, -this._forward.x).normalize();
 

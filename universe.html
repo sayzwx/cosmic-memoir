@@ -251,6 +251,56 @@
     <div class="chapter-dock__engine" aria-hidden="true"><i></i><i></i><i></i></div>
   </div>
 
+  <!-- 全息航路屏：点击宇宙魔方后弹出，电影式全息电子屏 -->
+  <div id="jump-hologram" class="jump-holo" aria-hidden="true" inert>
+    <div class="jump-holo__backdrop" data-close-holo></div>
+    <div class="jump-holo__panel" role="dialog" aria-modal="true" aria-label="星际航路选择">
+      <div class="jump-holo__scanline" aria-hidden="true"></div>
+      <header class="jump-holo__header">
+        <p class="jump-holo__kicker">COSMIC AETHER · 宇宙魔方</p>
+        <h2 class="jump-holo__title">选择航路</h2>
+        <p class="jump-holo__sub">能量核心已锁定，跃迁引擎就绪</p>
+      </header>
+      <div class="jump-holo__routes">
+        <button class="jump-route" type="button" data-holo-target="1" data-enabled="true">
+          <span class="jump-route__code">M9</span>
+          <span class="jump-route__meta">
+            <b class="jump-route__name">第一章 · 红移</b>
+            <small class="jump-route__desc">蓝移之侧 · 近场星群</small>
+          </span>
+          <span class="jump-route__status is-live">可跳转</span>
+        </button>
+        <button class="jump-route" type="button" data-holo-target="2" data-enabled="false">
+          <span class="jump-route__code">M10</span>
+          <span class="jump-route__meta">
+            <b class="jump-route__name">第二章 · 事件视界</b>
+            <small class="jump-route__desc">航路尚未开通</small>
+          </span>
+          <span class="jump-route__status is-locked">未开放</span>
+        </button>
+        <button class="jump-route" type="button" data-holo-target="3" data-enabled="false">
+          <span class="jump-route__code">M11</span>
+          <span class="jump-route__meta">
+            <b class="jump-route__name">第三章 · 洛希极限</b>
+            <small class="jump-route__desc">航路尚未开通</small>
+          </span>
+          <span class="jump-route__status is-locked">未开放</span>
+        </button>
+        <button class="jump-route" type="button" data-holo-target="4" data-enabled="false">
+          <span class="jump-route__code">M12</span>
+          <span class="jump-route__meta">
+            <b class="jump-route__name">终章 · 引力波</b>
+            <small class="jump-route__desc">航路尚未开通</small>
+          </span>
+          <span class="jump-route__status is-locked">未开放</span>
+        </button>
+      </div>
+      <footer class="jump-holo__footer">
+        <button class="jump-holo__cancel" type="button" data-close-holo>取消 · 返回巡航</button>
+      </footer>
+    </div>
+  </div>
+
   <div id="loading-screen">
     <div id="loading-stars"></div>
     <div id="loading-content">

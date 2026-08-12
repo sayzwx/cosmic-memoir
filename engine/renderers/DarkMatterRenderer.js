@@ -1,5 +1,6 @@
 import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js";
 import { CelestialRenderer } from "../core/CelestialRenderer.js";
+const CUBE_MODULE_VERSION = "m8-v7-04";
 import { createDeepSpaceField } from "./darkMatter/DeepSpaceField.js";
 import { createCosmicVolumeBackdrop } from "./darkMatter/CosmicVolumeBackdrop.js";
 import { createSharpCosmicWeb } from "./darkMatter/SharpCosmicWeb.js";
@@ -22,6 +23,33 @@ const TELEMETRY_INTERVAL = 1000 / 15;
 const DPR_LIMITS = Object.freeze({ high: 1.5, medium: 1.25, low: 1 });
 const ENTITY_COUNT = 5;
 const FINAL_TYPE = "finalSingularity";
+// 电影级镜头后期：轻微色差 + 暗角 + 胶片颗粒（仅展开选择时启用）
+const POST_FX_VERTEX = `
+varying vec2 vUv;
+void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}`;
+const POST_FX_FRAGMENT = `
+uniform sampler2D tDiffuse;
+uniform float uTime,uStrength,uVignette;
+varying vec2 vUv;
+float hash12(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+void main(){
+  vec2 uv=vUv;
+  vec2 c=uv-0.5;
+  float rad=length(c)*1.414;
+  // 轻微色差：径向 RGB 分离
+  vec2 off=c*(0.0012+0.0010*rad)*uStrength;
+  vec3 col;
+  col.r=texture2D(tDiffuse,uv+off).r;
+  col.g=texture2D(tDiffuse,uv).g;
+  col.b=texture2D(tDiffuse,uv-off).b;
+  // 暗角
+  float vig=smoothstep(1.05,0.30,rad);
+  col*=mix(vec3(1.0),vec3(0.45+0.55*vig),uVignette);
+  // 胶片颗粒（低频随机）
+  float g=(hash12(uv*vec2(941.0,617.0)+fract(uTime*24.0)*371.0)-0.5);
+  col+=g*0.045*uStrength;
+  gl_FragColor=vec4(col,1.0);
+}`;
 const clamp01 = (value) => THREE.MathUtils.clamp(Number(value) || 0, 0, 1);
 export const M8_INTERACTION_STATES = Object.freeze({
   IDLE: "IDLE",
@@ -73,6 +101,7 @@ export class DarkMatterRenderer extends CelestialRenderer {
     this.galaxy = null;
     this.nebulae = null;
     this.scanWave = null;
+    this.aetherCube = null;
     this.cameraRig = null;
     this.lastTelemetryAt = -Infinity;
     this.telemetryTimer = null;
@@ -87,6 +116,7 @@ export class DarkMatterRenderer extends CelestialRenderer {
     this.sceneTarget = new THREE.Vector3(0, 0, -18);
     this.scratchPosition = new THREE.Vector3();
     this.scratchProjection = new THREE.Vector3();
+    this._cubeHitProj = new THREE.Vector3();
     this.reticle = null;
   }
 
@@ -109,7 +139,8 @@ export class DarkMatterRenderer extends CelestialRenderer {
     this.renderer.toneMappingExposure = 0.95;
     this.scene.background = new THREE.Color(0x020313);
     this._applyPixelRatio();
-    this._createEnvironment();
+    await this._initBloom();
+    await this._createEnvironment();
     this._createNodes();
     this._setInteractionState(INTERACTION_STATES.IDLE, { emit: false });
 
@@ -155,7 +186,8 @@ export class DarkMatterRenderer extends CelestialRenderer {
     this._emitTelemetry(true);
   }
 
-  _createEnvironment() {
+  async _createEnvironment() {
+    const { createCosmicAetherCube } = await import(`./darkMatter/CosmicAetherCube.js?v=${CUBE_MODULE_VERSION}`);
     const budget = getQualityBudget(this.quality, this.mobile);
     this.backdrop = createCosmicVolumeBackdrop({
       position: [0, 0, -18],
@@ -213,6 +245,16 @@ export class DarkMatterRenderer extends CelestialRenderer {
       color: 0x77dcff,
     });
     this.scanWave.object3D.renderOrder = 20;
+    this.aetherCube = createCosmicAetherCube({
+      position: [-11.5, 0.5, -8],
+      size: 0.22,
+      mobile: this.mobile,
+      reducedMotion: this.reducedMotion,
+      pixelRatio: this.renderer.getPixelRatio(),
+      viewportWidth: (this.canvas.clientWidth || window.innerWidth) * this.renderer.getPixelRatio(),
+      viewportHeight: (this.canvas.clientHeight || window.innerHeight) * this.renderer.getPixelRatio(),
+    });
+    this.scene.add(this.aetherCube.object3D);
     this.modules = [
       this.backdrop,
       this.stars,
@@ -345,6 +387,15 @@ export class DarkMatterRenderer extends CelestialRenderer {
   }
 
   _onPointerMove(event) {
+    // 花朵选择模式：悬停花瓣面
+    if (this.aetherCube?.isSelectActive?.() && this._setNdc(event.clientX, event.clientY)) {
+      this.raycaster.setFromCamera(this.ndc, this.camera);
+      const selHits = this.raycaster.intersectObjects(
+        this.aetherCube.getSelectTargets(),
+        false,
+      );
+      this.aetherCube.setBloomHover(selHits.length > 0 ? selHits[0].object.userData.faceIndex : -1);
+    }
     const node = this._pick(event.clientX, event.clientY);
     if (this.aimedNode !== node) {
       this.aimedNode?.setFocusIntensity(
@@ -775,6 +826,82 @@ export class DarkMatterRenderer extends CelestialRenderer {
   }
 
   onTap(x, y) {
+    // 防抖：down/up/click 可能重复触发 tap，同一瞬间只处理一次
+    const tapNow = performance.now();
+    if (this._lastTapAt && tapNow - this._lastTapAt < 260) return true;
+    this._lastTapAt = tapNow;
+    // 章节选择模式：优先检测选择块（FLY/SWALLOW 过渡中忽略点击）
+    if (
+      this.aetherCube?.isSelectActive?.() &&
+      !this.aetherCube.isTransitioning?.() &&
+      this._setNdc(x, y)
+    ) {
+      this.raycaster.setFromCamera(this.ndc, this.camera);
+      const selHits = this.raycaster.intersectObjects(
+        this.aetherCube.getSelectTargets(),
+        false,
+      );
+      if (selHits.length > 0) {
+        // 命中选择块 → 黑洞吸入动画完成后再切章（pickChapter 内部走 FLY→SWALLOW→cb）
+        const idx = selHits[0].object.userData.faceIndex ?? selHits[0].object.userData.chapterIndex;
+        this.aetherCube.pickChapter(idx);
+        return true;
+      }
+      // 兜底：屏幕投影距离判定（rig 漂移时 raycast 可能落空，避免误判点空白）
+      if (!this.mobile) {
+        const W = this.canvas.clientWidth || window.innerWidth;
+        const H = this.canvas.clientHeight || window.innerHeight;
+        for (const target of this.aetherCube.getSelectTargets()) {
+          target.updateWorldMatrix(true, true);
+          const wp = this._cubeHitProj.setFromMatrixPosition(target.matrixWorld).project(this.camera);
+          if (wp.z >= 1) continue;
+          const sx = (wp.x * 0.5 + 0.5) * W;
+          const sy = (-wp.y * 0.5 + 0.5) * H;
+          if (Math.hypot(sx - x, sy - y) < 80) {
+            const idx = target.userData.faceIndex ?? target.userData.chapterIndex;
+            this.aetherCube.pickChapter(idx);
+            return true;
+          }
+        }
+      }
+      // 点空白：取消选择
+      this.aetherCube.closeChapterSelect();
+      return true;
+    }
+    if (
+      this.aetherCube?.isInteractive() &&
+      this.interactionState === INTERACTION_STATES.IDLE &&
+      this._setNdc(x, y)
+    ) {
+      this.raycaster.setFromCamera(this.ndc, this.camera);
+      let hit = this.raycaster.intersectObject(
+        this.aetherCube.hitMesh,
+        false,
+      ).length > 0;
+      // 兜底：屏幕投影距离判定（相机 rig 漂移时 raycast 可能落空）
+      if (!hit && this.aetherCube.hitMesh) {
+        const wp = this._cubeHitProj.setFromMatrixPosition(this.aetherCube.hitMesh.matrixWorld);
+        wp.project(this.camera);
+        if (wp.z < 1) {
+          const W = this.canvas.clientWidth || window.innerWidth;
+          const H = this.canvas.clientHeight || window.innerHeight;
+          const sx = (wp.x * 0.5 + 0.5) * W;
+          const sy = (-wp.y * 0.5 + 0.5) * H;
+          hit = Math.hypot(sx - x, sy - y) < 110;
+        }
+      }
+      if (hit) {
+        // 视角锁定到魔方中心，再触发展开
+        this._startCubeLock(() => {
+          this.aetherCube.openChapterSelect((idx) => {
+            window.dispatchEvent(new CustomEvent("aetherCubeChapterSelected", {
+              detail: { chapterIndex: idx },
+            }));
+          });
+        });
+        return true;
+      }
+    }
     const node = this._pick(x, y);
     const now = performance.now();
     if (
@@ -807,6 +934,44 @@ export class DarkMatterRenderer extends CelestialRenderer {
     }
     if (this.interactionState === INTERACTION_STATES.READ) return this._beginClose();
     return false;
+  }
+
+  restoreAetherCube() {
+    this.aetherCube?.restore();
+  }
+
+  // 视角锁定：平滑推近到魔方中心前方，完成后回调
+  _startCubeLock(onDone) {
+    if (this._cubeLock) return;
+    const target = this.aetherCube.object3D.getWorldPosition(this.scratchProjection).clone();
+    const dir = this.camera.position.clone().sub(target);
+    dir.y = 0; // 水平正对垂直环面
+    if (dir.lengthSq() < 0.001) dir.set(0, 0, 1);
+    dir.normalize();
+    this._cubeLock = {
+      t: 0,
+      duration: 0.9,
+      fromPos: this.camera.position.clone(),
+      toPos: target.clone().addScaledVector(dir, 5.0),
+      target,
+      onDone,
+    };
+  }
+
+  _updateCubeLock(dt) {
+    const lock = this._cubeLock;
+    if (!lock) return false;
+    lock.t += dt;
+    const t = Math.min(1, lock.t / lock.duration);
+    const k = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+    this.camera.position.lerpVectors(lock.fromPos, lock.toPos, k);
+    this.camera.lookAt(lock.target);
+    if (t >= 1) {
+      const cb = lock.onDone;
+      this._cubeLock = null;
+      cb?.();
+    }
+    return true;
   }
 
   onLongPress(_x, _y, duration) {
@@ -928,13 +1093,15 @@ export class DarkMatterRenderer extends CelestialRenderer {
       Math.min(1, dt * 4.8);
     const environmentScale = 0.15 + this._environmentFocus * 0.85;
     this._setEnvironmentFocus(environmentScale);
-    this.cameraRig?.update(dt);
+    const locking = this._updateCubeLock(dt);
+    if (!locking && !this.aetherCube?.isSelectActive?.()) this.cameraRig?.update(dt);
     this.stars?.update(dt, elapsedTime);
     this.backdrop?.update(dt, elapsedTime);
     this.web?.update(dt, elapsedTime);
     this.nebulae?.update(dt, elapsedTime);
     this.galaxy?.update(dt, { camera: this.camera });
     this.scanWave?.update(dt);
+    this.aetherCube?.update(dt, elapsedTime, this.camera);
     for (const node of this.nodes)
       node.update(dt, { camera: this.camera, elapsed: elapsedTime });
 
@@ -988,10 +1155,28 @@ export class DarkMatterRenderer extends CelestialRenderer {
     );
     if (finalNode && !finalNode.visited) {
       finalNode.getWorldPosition(this.scratchPosition);
-      finalNode.visible =
-        this.camera.position.distanceTo(this.scratchPosition) < 17;
+      // 距离阈值加滞后（进 <17、出 >19）+ 可见性平滑过渡，避免聚焦动画期间整体闪现黑屏
+      const dist = this.camera.position.distanceTo(this.scratchPosition);
+      const threshold =
+        this._finalNodeShown === true ? 19 : 17;
+      if (dist < threshold) this._finalNodeShown = true;
+      else if (dist > threshold + 2) this._finalNodeShown = false;
+      const targetVisible = this._finalNodeShown === true;
+      const cur = finalNode.userData.visibilityFade ?? (targetVisible ? 1 : 0);
+      const next = targetVisible
+        ? Math.min(1, cur + dt * 3)
+        : Math.max(0, cur - dt * 3);
+      finalNode.userData.visibilityFade = next;
+      finalNode.visible = next > 0.01;
+      finalNode.traverse((o) => {
+        if (o.material && "opacity" in o.material && o.material.opacity !== undefined) {
+          const base = o.userData.visibilityBase ?? o.material.opacity;
+          o.userData.visibilityBase = base;
+          o.material.opacity = base * next;
+        }
+      });
       finalNode.hitTargets.forEach((target) => {
-        target.visible = finalNode.visible;
+        target.visible = next > 0.01;
       });
     }
     if (!this.focusedNode) {
@@ -1027,6 +1212,11 @@ export class DarkMatterRenderer extends CelestialRenderer {
     this.stars?.setViewport(width, height, this.mobile);
     this.web?.setViewport(width, height);
     this.nebulae?.setViewport(width, height);
+    this.aetherCube?.setViewport(
+      width * this.renderer.getPixelRatio(),
+      height * this.renderer.getPixelRatio(),
+      this.renderer.getPixelRatio(),
+    );
   }
 
   _applyVisualQuality() {
@@ -1039,11 +1229,128 @@ export class DarkMatterRenderer extends CelestialRenderer {
 
   onResize(width, height) {
     super.onResize(width, height);
+    if (this._composer) {
+      this._composer.setSize(width, height);
+      this._composer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    }
     this.mobile =
       width <= 768 || Boolean(window.matchMedia?.("(pointer: coarse)").matches);
     this._applyPixelRatio();
     this._applyVisualQuality();
     this._syncEnvironmentViewport();
+  }
+
+  // ---- Bloom 辉光后期（失败自动降级为直接渲染）----
+  async _initBloom() {
+    this._composer = null;
+    this._bloomPass = null;
+    this._postPass = null;
+    try {
+      // 动态注入 import map，让 examples 模块共享同一 three 实例
+      if (!document.querySelector('script[type="importmap"][data-m8]')) {
+        const im = document.createElement("script");
+        im.type = "importmap";
+        im.dataset.m8 = "1";
+        im.textContent = JSON.stringify({
+          imports: {
+            three: "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+          },
+        });
+        document.head.appendChild(im);
+      }
+      const base = "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/postprocessing";
+      const [ec, rp, ub, sp] = await Promise.all([
+        import(`${base}/EffectComposer.js`),
+        import(`${base}/RenderPass.js`),
+        import(`${base}/UnrealBloomPass.js`),
+        import(`${base}/ShaderPass.js`),
+      ]);
+      const width = this.canvas.clientWidth || window.innerWidth;
+      const height = this.canvas.clientHeight || window.innerHeight;
+      this._composer = new ec.EffectComposer(this.renderer);
+      this._composer.addPass(new rp.RenderPass(this.scene, this.camera));
+      this._bloomPass = new ub.UnrealBloomPass(
+        new THREE.Vector2(width, height),
+        0.72, 0.65, 0.98,
+      );
+      this._composer.addPass(this._bloomPass);
+      // 电影后期：色差 + 暗角 + 颗粒（仅展开时启用）
+      this._postPass = new sp.ShaderPass(
+        new THREE.ShaderMaterial({
+          uniforms: {
+            tDiffuse: { value: null },
+            uTime: { value: 0 },
+            uStrength: { value: 1 },
+            uVignette: { value: 0.55 },
+          },
+          vertexShader: POST_FX_VERTEX,
+          fragmentShader: POST_FX_FRAGMENT,
+        }),
+      );
+      this._postPass.enabled = false;
+      this._composer.addPass(this._postPass);
+      this._composer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    } catch (error) {
+      console.error("[initBloom] fallback to direct render:", error?.message || error);
+      this._composer = null;
+      this._bloomPass = null;
+      this._postPass = null;
+    }
+  }
+
+  // 展开选择时启用后期（淡入），平时关闭
+  _applyPostFx(enabled, elapsedTime) {
+    if (!this._postPass) return;
+    this._postPass.enabled = Boolean(enabled);
+    if (this._postPass.enabled) {
+      const u = this._postPass.material.uniforms;
+      u.uTime.value = elapsedTime || 0;
+      u.uStrength.value = 0.55 + 0.45 * (1 - this._environmentFocus);
+      u.uVignette.value = 0.55;
+    }
+  }
+
+  renderFrame() {
+    if (!this.isActive) return;
+    const deltaTime = this.clock.getDelta();
+    const elapsedTime = this.clock.getElapsedTime();
+    try {
+      this.update(deltaTime, elapsedTime);
+      // 仅展开选择时启用 Bloom + 电影后期（平时直接渲染，保持原始暗背景）
+      const select = this.aetherCube?.isSelectActive?.();
+      if (this._composer && select) {
+        this._bloomPass.strength = 0.72;
+        this._environmentFocusTarget = 0.12;
+        this._applyPostFx(true, elapsedTime);
+        this._composer.render();
+      } else {
+        this._applyPostFx(false);
+        this._environmentFocusTarget = 1;
+        this.renderer.render(this.scene, this.camera);
+      }
+    } catch (error) {
+      this._frameErrorCount = (this._frameErrorCount || 0) + 1;
+      if (this._frameErrorCount <= 3) console.error("[renderFrame]", error);
+    } finally {
+      if (this.isActive) {
+        this.animationId = requestAnimationFrame(this._renderFrameBound);
+      }
+    }
+  }
+
+  // 手动渲染一帧（展开时走 Bloom + 后期，平时直接渲染）
+  renderNow() {
+    const select = this.aetherCube?.isSelectActive?.();
+    if (this._composer && select) {
+      this._bloomPass.strength = 0.72;
+      this._environmentFocusTarget = 0.12;
+      this._applyPostFx(true, this.clock?.getElapsedTime?.() || 0);
+      this._composer.render();
+    } else {
+      this._applyPostFx(false);
+      this._environmentFocusTarget = 1;
+      this.renderer.render(this.scene, this.camera);
+    }
   }
 
   onQualityChange(value) {
@@ -1066,10 +1373,16 @@ export class DarkMatterRenderer extends CelestialRenderer {
     if (this.telemetryTimer !== null) clearTimeout(this.telemetryTimer);
     this.telemetryTimer = null;
     this.canvas.style.cursor = "";
+    this._composer?.dispose();
+    this._composer = null;
+    this._bloomPass = null;
+    this._postPass = null;
     for (const node of this.nodes) node.dispose();
     this.nodes.length = 0;
     this.nodeById.clear();
     this.pickTargets.length = 0;
+    this.aetherCube?.dispose();
+    this.aetherCube = null;
     for (const module of this.modules) module.dispose();
     this.modules.length = 0;
     this.backdrop =

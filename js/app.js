@@ -42,6 +42,8 @@ const dockNext = byId('dock-next');
 const dockPrevName = byId('dock-prev-name');
 const dockNextName = byId('dock-next-name');
 const dockLabel = byId('dock-label');
+const jumpHolo = byId('jump-hologram');
+const jumpHoloRoutes = Array.from(document.querySelectorAll('.jump-route'));
 
 let activeMemory = null;
 let focusedEntityId = null;
@@ -324,7 +326,8 @@ function setM9Active(memory) {
   m9?.classList.toggle('is-active', isM9);
   m9?.setAttribute('aria-hidden', String(!isM9));
   if (m9) m9.inert = !isM9;
-  setM9JoystickVisible(isM9);
+  const coarsePointer = window.matchMedia?.('(pointer: coarse)').matches ?? false;
+  setM9JoystickVisible(isM9 && coarsePointer);
   if (isM9) {
     resetM9(memory);
     activeMemory = memory;
@@ -424,6 +427,7 @@ function matchesActiveMemory(detail) {
 window.addEventListener('sceneMounted', event => {
   hideLoadingScreen();
   hideChapterDock();
+  hideJumpHolo();
   updateUI(event.detail?.memoryData);
 });
 
@@ -637,6 +641,76 @@ function requestNextMemory() {
   }
   app.nextMemory();
 }
+
+// ---------- 全息航路屏 ----------
+let holoVisible = false;
+let holoLocked = false;
+
+function showJumpHolo() {
+  if (!jumpHolo || holoVisible) return;
+  holoVisible = true;
+  jumpHolo.classList.add('is-open');
+  jumpHolo.setAttribute('aria-hidden', 'false');
+  jumpHolo.inert = false;
+}
+
+function hideJumpHolo() {
+  if (!jumpHolo || !holoVisible) return;
+  holoVisible = false;
+  jumpHolo.classList.remove('is-open');
+  jumpHolo.setAttribute('aria-hidden', 'true');
+  jumpHolo.inert = true;
+}
+
+function triggerJumpToChapter(chapterIndex) {
+  if (!app || holoLocked) return;
+  holoLocked = true;
+  hideJumpHolo();
+  // 星际跃迁动画占位：后续在此接入全屏 warp 动效
+  window.dispatchEvent(new CustomEvent('jumpTransitionStarted', {
+    detail: { chapterIndex, from: 'jumpHolo' }
+  }));
+  setTimeout(() => {
+    holoLocked = false;
+    app.goToChapter(chapterIndex, { startAtLast: false, transition: 'wormhole' });
+  }, 400);
+}
+
+// 宇宙魔方淡出完成后打开全息航路屏
+window.addEventListener('aetherCubeSelected', () => {
+  // 已重构为 3D 章节选择（魔方拆解 5 块），HTML 全息屏停用
+  // setTimeout(showJumpHolo, 150);
+});
+
+// 3D 章节选择：点击拆解后的魔方块 → 跳转章节
+window.addEventListener('aetherCubeChapterSelected', (event) => {
+  const chapterIndex = Number(event.detail?.chapterIndex);
+  if (Number.isFinite(chapterIndex)) triggerJumpToChapter(chapterIndex);
+});
+
+// 航路按钮：M9 可跳转，其余为占位（先只发事件，后续界面完善后绑定）
+jumpHoloRoutes.forEach(button => {
+  button.addEventListener('click', () => {
+    const target = Number(button.dataset.holoTarget);
+    const enabled = button.dataset.enabled === 'true';
+    if (button.dataset.enabled !== 'true') {
+      window.dispatchEvent(new CustomEvent('jumpRouteLocked', {
+        detail: { target, chapterIndex: target }
+      }));
+      return;
+    }
+    if (enabled) triggerJumpToChapter(target);
+  });
+});
+
+document.addEventListener('click', event => {
+  if (!holoVisible) return;
+  if (event.target.closest('[data-close-holo]')) {
+    hideJumpHolo();
+    // 取消返航：宇宙魔方重新渐渐出现，可再次触发
+    app.router.currentScene?.restoreAetherCube?.();
+  }
+});
 
 function requestPrevMemory() {
   if (!app || app.router.isTransitioning || app._navigationLocked) return;

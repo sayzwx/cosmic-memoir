@@ -1,8 +1,10 @@
 import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
 
-const COARSE_RAD = 5 * Math.PI / 180;
-const FINE_RAD = 1 * Math.PI / 180;
-const rand = (min, max) => min + Math.random() * (max - min);
+const COARSE_RAD = 6 * Math.PI / 180;
+// Extraction is now click-assisted (screen-projection hit in the renderer), so
+// the manual frame alignment is relaxed: 3.5° fine cone + shorter hold time.
+const FINE_RAD = 3.5 * Math.PI / 180;
+const FINE_HOLD = 0.18;
 
 const OVERLAY_VERTEX = `
   varying vec2 vUv;
@@ -89,61 +91,11 @@ const OVERLAY_FRAGMENT = `
   }
 `;
 
-// Photo panel: pixels grow outward from the centre, row by row.
-const PHOTO_FRAGMENT = `
-  uniform sampler2D uMap;
-  uniform float uGrow;
-  uniform float uOpacity;
-  varying vec2 vUv;
-  void main() {
-    vec2 p = vUv - 0.5;
-    // row-by-row reveal outward from centre
-    float rows = 22.0;
-    float row = floor(abs(p.y) * rows) / rows;
-    float gate = step(row, uGrow * 0.52);
-    float colGate = smoothstep(uGrow * 0.62, uGrow * 0.62 - 0.08, abs(p.x));
-    float reveal = gate * colGate;
-    if (reveal < 0.02) discard;
-    vec4 tex = texture2D(uMap, vUv);
-    // scan edge highlight at the growth front
-    float front = smoothstep(0.02, 0.0, abs(row - uGrow * 0.52));
-    vec3 col = tex.rgb + vec3(1.0, 0.86, 0.5) * front * 0.7;
-    gl_FragColor = vec4(col, tex.a * reveal * uOpacity);
-  }
-`;
+// Photo panel shader is retired: extraction now fans out the multi-photo wall
+// (photoSequence module). This module only *develops* the CanvasTexture that
+// feeds the memory sphere, and keeps the spectral frame minigame.
 
-const TEXT_VERTEX = `
-  attribute float aSeed;
-  uniform float uPixelRatio;
-  uniform float uRise;
-  varying float vSeed;
-  void main() {
-    vSeed = aSeed;
-    vec3 p = position;
-    p.y += uRise * (6.0 + aSeed * 26.0);
-    p.x += sin(uRise * 3.0 + aSeed * 20.0) * 1.6;
-    vec4 mv = modelViewMatrix * vec4(p, 1.0);
-    gl_PointSize = 2.4 * uPixelRatio * (300.0 / max(1.0, -mv.z));
-    gl_Position = projectionMatrix * mv;
-  }
-`;
-
-const TEXT_FRAGMENT = `
-  uniform float uAlpha;
-  uniform float uRise;
-  varying float vSeed;
-  void main() {
-    vec2 q = gl_PointCoord * 2.0 - 1.0;
-    float d = 1.0 - smoothstep(0.0, 0.8, length(q));
-    // evaporate: fade as they rise
-    float life = 1.0 - smoothstep(0.45, 1.0, uRise + vSeed * 0.3);
-    float a = d * uAlpha * life;
-    if (a < 0.01) discard;
-    gl_FragColor = vec4(0.72, 0.88, 1.0, a);
-  }
-`;
-
-function makePhotoTexture(memory, index) {
+const makePhotoTexture = (memory, index) => {
   const canvas = typeof document !== 'undefined' ? document.createElement('canvas') : null;
   if (!canvas) return null;
   canvas.width = 320;
@@ -182,29 +134,7 @@ function makePhotoTexture(memory, index) {
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
-}
-
-function sampleTextParticles(text, max = 620) {
-  const canvas = typeof document !== 'undefined' ? document.createElement('canvas') : null;
-  if (!canvas) return [];
-  canvas.width = 256;
-  canvas.height = 56;
-  const ctx = canvas.getContext('2d');
-  ctx.clearRect(0, 0, 256, 56);
-  ctx.fillStyle = '#fff';
-  ctx.font = 'bold 30px "Noto Serif SC", serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(text, 128, 28);
-  const data = ctx.getImageData(0, 0, 256, 56).data;
-  const pts = [];
-  for (let y = 0; y < 56 && pts.length < max; y += 2) {
-    for (let x = 0; x < 256 && pts.length < max; x += 2) {
-      if (data[(y * 256 + x) * 4 + 3] > 128) pts.push([(x / 256 - 0.5), (0.5 - y / 56)]);
-    }
-  }
-  return pts;
-}
+};
 
 export function createSpectralSharpen(options = {}) {
   const commonPrefix = options.commonPrefix || '';
@@ -212,8 +142,7 @@ export function createSpectralSharpen(options = {}) {
   const group = new THREE.Group();
   group.name = 'spectralSharpen';
   const overlayGroup = new THREE.Group();
-  const worldGroup = new THREE.Group();
-  group.add(overlayGroup, worldGroup);
+  group.add(overlayGroup);
   const disposables = [];
 
   const overlayGeo = new THREE.PlaneGeometry(2, 2);
@@ -239,9 +168,6 @@ export function createSpectralSharpen(options = {}) {
   overlayGroup.add(overlay);
   disposables.push(overlayGeo, overlayMat);
 
-  const photoGeo = new THREE.PlaneGeometry(1, 0.75);
-  disposables.push(photoGeo);
-
   const state = {
     active: false,
     mode: 0,
@@ -251,85 +177,16 @@ export function createSpectralSharpen(options = {}) {
     holdFine: 0,
     revealed: new Set(),
     photos: [],
-    panel: null,
-    text: null,
-    textRise: 0,
     target: null
   };
 
-  function clearPanel() {
-    if (state.panel) {
-      worldGroup.remove(state.panel.group);
-      state.panel.material.dispose();
-      state.panel = null;
-    }
-    if (state.text) {
-      state.text.geo.dispose();
-      state.text.mat.dispose();
-      state.text = null;
-    }
-  }
-
-  function growPhoto(node, memory, camera) {
-    clearPanel();
-    const index = node.memoryIndex ?? 0;
+  function ensureTexture(memory, index) {
     let tex = state.photos[index];
     if (!tex) {
       tex = makePhotoTexture(memory, index);
       state.photos[index] = tex;
     }
-    const mat = new THREE.ShaderMaterial({
-      vertexShader: OVERLAY_VERTEX,
-      fragmentShader: PHOTO_FRAGMENT,
-      uniforms: {
-        uMap: { value: tex },
-        uGrow: { value: 0 },
-        uOpacity: { value: 1 }
-      },
-      transparent: true,
-      depthWrite: false,
-      side: THREE.DoubleSide
-    });
-    const mesh = new THREE.Mesh(photoGeo, mat);
-    const g = new THREE.Group();
-    g.add(mesh);
-    const dist = camera.position.distanceTo(node.position);
-    const scale = Math.max(60, dist * 0.16);
-    g.position.copy(node.position);
-    g.scale.setScalar(scale);
-    worldGroup.add(g);
-    state.panel = { group: g, mesh, material: mat, grow: 0, node };
-
-    const pts = sampleTextParticles(memory?.title || '');
-    if (pts.length) {
-      const geo = new THREE.BufferGeometry();
-      const pos = new Float32Array(pts.length * 3);
-      const seed = new Float32Array(pts.length);
-      for (let i = 0; i < pts.length; i++) {
-        pos[i * 3] = pts[i][0];
-        pos[i * 3 + 1] = pts[i][1] * 0.75 - 0.5;
-        pos[i * 3 + 2] = 0.02;
-        seed[i] = rand(0, 1);
-      }
-      geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-      geo.setAttribute('aSeed', new THREE.BufferAttribute(seed, 1));
-      const mat2 = new THREE.ShaderMaterial({
-        vertexShader: TEXT_VERTEX,
-        fragmentShader: TEXT_FRAGMENT,
-        uniforms: {
-          uPixelRatio: { value: 1 },
-          uRise: { value: 0 },
-          uAlpha: { value: 0.95 }
-        },
-        transparent: true,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending
-      });
-      const pointsObj = new THREE.Points(geo, mat2);
-      g.add(pointsObj);
-      state.text = { points: pointsObj, geo, mat: mat2 };
-      state.textRise = 0;
-    }
+    return tex;
   }
 
   const fwd = new THREE.Vector3();
@@ -338,14 +195,15 @@ export function createSpectralSharpen(options = {}) {
 
   const api = {
     object3D: group,
-    drawCalls: 3,
+    drawCalls: 1,
     revealedCount: () => state.revealed.size,
     isActive: () => state.active,
-    hasPanel: () => Boolean(state.panel),
-    setPixelRatio(v) {
-      if (state.text) state.text.mat.uniforms.uPixelRatio.value = v;
-      api._pixelRatio = v;
+    // Develops (and caches) the CanvasTexture for a memory — the renderer feeds
+    // these to the memory sphere and to the photo-sequence wall.
+    makeTexture(memory, index) {
+      return ensureTexture(memory, index);
     },
+    setPixelRatio() {},
     setViewport(width, height) {
       overlayMat.uniforms.uPixel.value.set(1 / Math.max(1, width), 1 / Math.max(1, height));
     },
@@ -357,9 +215,8 @@ export function createSpectralSharpen(options = {}) {
       state.holdFine = 0;
     },
     dismiss() {
-      if (!state.panel) return false;
-      clearPanel();
-      return true;
+      // the photo wall lives in the renderer's photoSequence module now
+      return false;
     },
     update(dt, time, camera, nodes, onReveal, onFeedback) {
       overlayMat.uniforms.uTime.value = time;
@@ -407,37 +264,25 @@ export function createSpectralSharpen(options = {}) {
 
       if (fineOn && best) {
         state.holdFine += dt;
-        if (state.holdFine > 0.25 && !state.revealed.has(best.memoryIndex)) {
+        if (state.holdFine > FINE_HOLD && !state.revealed.has(best.memoryIndex)) {
           state.revealed.add(best.memoryIndex);
           state.flash = 1;
           const memory = memories[best.memoryIndex] || {};
-          growPhoto(best, memory, camera);
+          // returns the CanvasTexture; the renderer feeds it to the sphere
+          const tex = ensureTexture(memory, best.memoryIndex);
           onFeedback?.('lock');
-          onReveal?.(best, memory, state.revealed.size);
+          onReveal?.(best, memory, tex);
         }
       } else {
-        state.holdFine = Math.max(0, state.holdFine - dt * 2);
+        state.holdFine = Math.max(0, state.holdFine - dt * 0.9);
       }
 
       // 0.2s flash
       state.flash = Math.max(0, state.flash - dt / 0.2);
       overlayMat.uniforms.uFlash.value = state.flash;
-
-      if (state.panel) {
-        const p = state.panel;
-        p.grow = Math.min(1, p.grow + dt / 0.5);   // 0.5s grow
-        p.material.uniforms.uGrow.value = p.grow;
-        p.group.quaternion.copy(camera.quaternion);
-        if (state.text) {
-          state.textRise = Math.min(1.4, state.textRise + dt * 0.28);
-          state.text.mat.uniforms.uRise.value = state.textRise;
-          if (api._pixelRatio) state.text.mat.uniforms.uPixelRatio.value = api._pixelRatio;
-        }
-      }
     },
     photoTextures: () => state.photos,
     dispose() {
-      clearPanel();
       for (const d of disposables) d.dispose?.();
       for (const t of state.photos) t?.dispose?.();
       state.photos.length = 0;

@@ -97,10 +97,15 @@ export function createMemorySphere(options = {}) {
       const keys = ['uMap0', 'uMap1', 'uMap2', 'uMap3', 'uMap4'];
       for (let i = 0; i < 5; i++) {
         const tex = textures[i];
-        if (tex) {
+        // Only real textures may reach a sampler2D uniform. Three uses the value
+        // as a WeakMap key in WebGLTextures.setTexture2D, so a number/string here
+        // throws "Invalid value used as weak map key" mid-render, which kills the
+        // rAF chain and freezes the chapter. Fall back to the blank texture.
+        if (tex && tex.isTexture) {
           uniforms[keys[i]].value = tex;
           uniforms.uHas.value[i] = 1;
         } else {
+          uniforms[keys[i]].value = blank;
           uniforms.uHas.value[i] = 0;
         }
       }

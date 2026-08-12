@@ -10,9 +10,11 @@ function makeRng(seed) {
   };
 }
 
-// Deterministic cosmic-web topology shared by every layer (filaments, galaxies, memory nodes).
+// Deterministic cosmic-web topology v2 — real 3D tubular filaments.
+// Each filament is a tube with radius 30-90 (virtual), long enough to fly through,
+// bending gently so the web never reads as a flat starburst.
 export function buildWebTopology(options = {}) {
-  const filamentCount = options.filamentCount ?? 18;
+  const filamentCount = options.filamentCount ?? 10;
   const rand = makeRng(options.seed ?? 20240805);
   const golden = Math.PI * (3 - Math.sqrt(5));
   const filaments = [];
@@ -22,27 +24,33 @@ export function buildWebTopology(options = {}) {
     const radius = Math.sqrt(Math.max(0, 1 - y * y));
     const theta = golden * i;
     const dir = new THREE.Vector3(Math.cos(theta) * radius, y * 0.72, Math.sin(theta) * radius).normalize();
-    const length = 3200 + rand() * 5800;
-    const width = 7 + rand() * 11;
+    // Long tubes: 6000-14000 units, room to fly between and along them.
+    const length = 6000 + rand() * 8000;
+    // Tube radius tapers from the core outward (visualised per-segment).
+    const tubeRadius = 30 + rand() * 60;
     const wavePhase = rand() * TAU;
-    const waveFreq = 1.4 + rand() * 1.8;
-    const waveAmp = 1.6 + rand() * 2.6;
-    // Bend each filament slightly so the web never looks like a starburst of straight rays.
+    const waveFreq = 0.9 + rand() * 0.9;
+    const waveAmp = 3.0 + rand() * 5.0;
+    const waveVel = 0.7 + rand() * 0.5;
     const bendAxis = new THREE.Vector3(rand() * 2 - 1, rand() * 2 - 1, rand() * 2 - 1)
       .normalize()
       .cross(dir)
       .normalize();
-    const bend = (rand() * 2 - 1) * 0.16;
+    const bend = (rand() * 2 - 1) * 0.14;
 
     const nodes = [];
-    const nodeCount = 4 + Math.floor(rand() * 6);
+    const nodeCount = 3 + Math.floor(rand() * 5);
     for (let n = 0; n < nodeCount; n++) {
-      const t = (n + 1) / (nodeCount + 1) + (rand() - 0.5) * 0.05;
+      const t = (n + 1) / (nodeCount + 1) + (rand() - 0.5) * 0.06;
       nodes.push({
-        t: Math.min(0.97, Math.max(0.05, t)),
-        radius: 9 + rand() * 16,
-        galaxies: 1 + Math.floor(rand() * 3),
-        phase: rand() * TAU
+        t: Math.min(0.97, Math.max(0.06, t)),
+        // Galaxy disc scale: 60-260 units
+        discRadius: 60 + rand() * 200,
+        galaxyType: rand(),
+        tilt: rand() * Math.PI * 0.34,
+        spinPeriod: 100 + rand() * 200,
+        phase: rand() * TAU,
+        seed: rand()
       });
     }
 
@@ -50,10 +58,11 @@ export function buildWebTopology(options = {}) {
       index: i,
       dir,
       length,
-      width,
+      tubeRadius,
       wavePhase,
       waveFreq,
       waveAmp,
+      waveVel,
       bendAxis,
       bend,
       nodes,
@@ -64,427 +73,370 @@ export function buildWebTopology(options = {}) {
   const topology = {
     filaments,
     coreRadius: 78,
-    // Sample a point along a filament including its elastic wave, so nodes/galaxies ride the wave.
-    // Pass `out` to avoid per-frame allocations in hot loops.
+    // Slow whole-web rotation around the core, period 400s.
+    angleAt(time = 0) {
+      return (time / 400) * TAU;
+    },
+    rotatePoint(p, time = 0, out = p) {
+      const a = topology.angleAt(time);
+      const ca = Math.cos(a), sa = Math.sin(a);
+      out.set(p.x * ca - p.z * sa, p.y, p.x * sa + p.z * ca);
+      return out;
+    },
+    // Sample a point along a filament: static bend + a travelling wave front
+    // (pinned at the core, propagating outward like a plucked string).
     pointAt(filament, t, time = 0, out = new THREE.Vector3()) {
       const d = filament.length * t;
       out.copy(filament.dir).multiplyScalar(d);
-      // static bend
       out.addScaledVector(filament.bendAxis, filament.bend * d * t);
-      // elastic string wave, pinned at the core (t=0) so the centre never detaches
-      const wave = Math.sin(t * filament.waveFreq * Math.PI * 2 + filament.wavePhase + time * 0.6);
+      const wave = Math.sin(t * filament.waveFreq * TAU + filament.wavePhase - time * filament.waveVel);
       const envelope = Math.sin(Math.min(1, t) * Math.PI);
       out.addScaledVector(filament.bendAxis, wave * filament.waveAmp * envelope);
+      topology.rotatePoint(out, time, out);
       return out;
     },
     tangentAt(filament, t, time = 0) {
       const eps = 0.004;
-      const a = topologyPoint(this, filament, Math.max(0, t - eps), time);
-      const b = topologyPoint(this, filament, Math.min(1, t + eps), time);
+      const a = topology.pointAt(filament, Math.max(0, t - eps), time, tmpA);
+      const b = topology.pointAt(filament, Math.min(1, t + eps), time, tmpB);
       return b.sub(a).normalize();
     }
   };
 
-  // junction: two filaments meeting — used by the Einstein-ring memory node
-  const a = filaments[3 % filaments.length];
-  const b = filaments[11 % filaments.length];
-  topology.junction = { a, b, tA: 0.42, tB: 0.36 };
+  // Junction for the golden-era lens node: two filaments crossing.
+  topology.junction = { a: filaments[3 % filaments.length], b: filaments[7 % filaments.length], tA: 0.42, tB: 0.38 };
 
   return topology;
 }
 
-function topologyPoint(topology, filament, t, time) {
-  return topology.pointAt(filament, t, time);
-}
+const tmpA = new THREE.Vector3();
+const tmpB = new THREE.Vector3();
 
-const CORE_VERTEX = `
-  varying vec2 vUv;
-  varying vec3 vLocal;
-  void main() {
-    vUv = uv;
-    vLocal = position;
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+// ---------------- shared GLSL helpers (appended after commonPrefix) ----------------
+
+const WEB_GLSL = `
+  // Filament colour along the tube: near-core gold-orange -> mid pink-purple -> far blue-white.
+  vec3 cm_filamentPalette(float t) {
+    vec3 gold = vec3(1.00, 0.78, 0.34);
+    vec3 orange = vec3(1.00, 0.46, 0.16);
+    vec3 pink = vec3(0.86, 0.44, 0.72);
+    vec3 purple = vec3(0.52, 0.38, 0.88);
+    vec3 blue = vec3(0.60, 0.78, 1.00);
+    vec3 indigo = vec3(0.36, 0.42, 0.92);
+    float e = smoothstep(0.0, 0.16, t);
+    vec3 c = mix(orange, gold, 1.0 - e);
+    c = mix(c, pink, smoothstep(0.16, 0.30, t));
+    c = mix(c, purple, smoothstep(0.34, 0.55, t));
+    c = mix(c, blue, smoothstep(0.58, 0.78, t));
+    c = mix(c, indigo, smoothstep(0.80, 0.97, t));
+    return c;
   }
 `;
 
-// Sharp-edged radial core: bright orange-gold centre, crisp falloff, no smeared bloom.
-const CORE_FRAGMENT = `
-  uniform float uTime;
-  uniform float uPulse;
-  varying vec2 vUv;
-  varying vec3 vLocal;
+// ---------------- tube filament ----------------
 
-  float cm_fbm6(vec2 p);
-
-  void main() {
-    vec2 p = vUv * 2.0 - 1.0;
-    float r = length(p);
-    if (r > 1.0) discard;
-
-    float core = smoothstep(0.42, 0.0, r);
-    float shell = smoothstep(0.86, 0.34, r);
-    float turb = cm_fbm6(p * 3.4 + vec2(uTime * 0.05, uTime * 0.037));
-    float grain = 0.72 + turb * 0.55;
-
-    vec3 white = vec3(1.0, 0.96, 0.88);
-    vec3 gold = vec3(1.0, 0.78, 0.32);
-    vec3 orange = vec3(1.0, 0.46, 0.14);
-    vec3 col = mix(orange, gold, shell);
-    col = mix(col, white, pow(core, 1.5));
-    col *= grain * (0.86 + uPulse * 0.4);
-
-    float alpha = clamp(core * 1.1 + shell * 0.7, 0.0, 1.0);
-    if (alpha < 0.01) discard;
-    gl_FragColor = vec4(col * (1.0 + uPulse * 0.35), alpha);
-  }
-`;
-
-// Star-burst spikes: crisp analytic rays, never a blurry blob.
-const BURST_FRAGMENT = `
-  uniform float uTime;
-  uniform float uPulse;
-  varying vec2 vUv;
-  void main() {
-    vec2 p = vUv * 2.0 - 1.0;
-    float r = length(p);
-    if (r > 1.0) discard;
-    float a = atan(p.y, p.x);
-
-    float spikes = 0.0;
-    spikes += pow(max(0.0, 1.0 - abs(p.y) * 34.0), 2.2);
-    spikes += pow(max(0.0, 1.0 - abs(p.x) * 34.0), 2.2);
-    float diag = 0.7071;
-    spikes += pow(max(0.0, 1.0 - abs(p.x * diag - p.y * diag) * 56.0), 2.6) * 0.6;
-    spikes += pow(max(0.0, 1.0 - abs(p.x * diag + p.y * diag) * 56.0), 2.6) * 0.6;
-    float fine = pow(max(0.0, 1.0 - abs(sin(a * 8.0)) * 3.4), 6.0) * 0.35;
-
-    float radial = pow(max(0.0, 1.0 - r), 2.6);
-    float glint = 0.85 + 0.15 * sin(uTime * 0.8);
-    // Rays only — no broad radial wash, so the core never blooms over the web.
-    float alpha = clamp((spikes + fine) * radial * glint * (0.5 + uPulse * 0.35), 0.0, 1.0);
-    if (alpha < 0.006) discard;
-    vec3 col = mix(vec3(1.0, 0.72, 0.3), vec3(1.0, 0.95, 0.84), radial);
-    gl_FragColor = vec4(col, alpha * 0.55);
-  }
-`;
-
-// Ribbon filament: camera-facing band with crisp edges + internal material flow.
-const FILAMENT_VERTEX = `
+const TUBE_VERTEX = `
   attribute float aT;
-  attribute float aSide;
-  attribute float aWidth;
-  attribute float aFil;
   uniform float uTime;
-  uniform float uMinPixels;
-  uniform float uViewHeight;
+  uniform float uWaveAmp;
+  uniform float uWaveFreq;
+  uniform float uWavePhase;
+  uniform float uWaveVel;
+  uniform vec3 uWaveDir;
   varying float vT;
-  varying float vSide;
-  varying float vFil;
+  varying vec3 vNormalW;
+  varying vec3 vViewDir;
   varying float vDist;
 
   void main() {
     vT = aT;
-    vSide = aSide;
-    vFil = aFil;
+    float wave = sin(aT * uWaveFreq * 6.28318 + uWavePhase - uTime * uWaveVel);
+    float envelope = sin(clamp(aT, 0.0, 1.0) * 3.14159);
+    vec3 displaced = position + uWaveDir * (wave * uWaveAmp * envelope);
 
-    vec4 mv = modelViewMatrix * vec4(position, 1.0);
-    // tangent in view space from the packed next-point (normal slot)
-    vec3 tangentView = normalize((modelViewMatrix * vec4(normal, 0.0)).xyz);
-    vec3 toEye = normalize(-mv.xyz);
-    vec3 side = normalize(cross(tangentView, toEye));
-
-    float dist = max(0.001, -mv.z);
-    vDist = dist;
-    // world width, but never thinner than uMinPixels on screen so distant strands stay visible
-    float minWorld = uMinPixels * dist / max(1.0, uViewHeight);
-    float w = max(aWidth, minWorld);
-    mv.xyz += side * (w * aSide);
-
+    vec4 mv = modelViewMatrix * vec4(displaced, 1.0);
+    vNormalW = normalize(normalMatrix * normal);
+    vViewDir = normalize(-mv.xyz);
+    vDist = max(0.001, -mv.z);
     gl_Position = projectionMatrix * mv;
   }
 `;
 
-const FILAMENT_FRAGMENT = `
+const TUBE_FRAGMENT = `
   uniform float uTime;
-  uniform float uCoreGlow;
   varying float vT;
-  varying float vSide;
-  varying float vFil;
+  varying vec3 vNormalW;
+  varying vec3 vViewDir;
   varying float vDist;
 
-  float cm_fbm6(vec2 p);
-  vec3 cm_webPalette(float t);
-
   void main() {
-    // crisp band edges
-    float edge = 1.0 - abs(vSide);
-    float body = smoothstep(0.0, 0.22, edge);
-    float rim = smoothstep(0.55, 0.98, edge);
+    vec3 base = cm_filamentPalette(vT);
+    float nd = max(0.0, dot(vNormalW, vViewDir));
+    // Volume body: bright near the axis, dimmer toward the silhouette.
+    float body = pow(1.0 - abs(nd), 1.4);
+    // Ionisation rim: the silhouette edge glows hotter.
+    float rim = pow(1.0 - abs(nd), 4.5) * 1.9;
+    // Slow internal material flow (continuous, no discrete beads).
+    float flow = cm_fbm6(vec2(vT * 40.0 - uTime * 0.18, vT * 7.0 + uTime * 0.05));
+    // Near-core boost is gentle: the layered core shell owns the centre, the
+    // filament must never stack into a white bloom where the tubes converge.
+    float coreLight = smoothstep(0.30, 0.0, vT) * 0.5;
 
-    // internal material flow: discrete beads, faster near the core (small vT)
-    float speed = mix(2.6, 0.42, clamp(vT, 0.0, 1.0));
-    float streamPhase = vT * 46.0 - uTime * speed + vFil * 3.1;
-    float bead = pow(1.0 - abs(fract(streamPhase) * 2.0 - 1.0), 7.0);
-    float bead2 = pow(1.0 - abs(fract(streamPhase * 0.5 + 0.37) * 2.0 - 1.0), 9.0) * 0.7;
-    float strand = cm_fbm6(vec2(vT * 26.0 + vFil * 5.0, uTime * 0.12));
+    vec3 col = base * (0.34 + body * 0.5 + flow * 0.22) * (0.55 + coreLight);
+    col += vec3(1.0, 0.92, 0.78) * rim * 0.55 * (0.5 + coreLight * 0.6);
+    col += base * 0.10;
 
-    // dark-matter strand is blue-white in shadow, gold where the core lights it
-    float lit = smoothstep(0.52, 0.0, vT) * uCoreGlow;
-    vec3 shadowCol = vec3(0.62, 0.79, 1.0);
-    vec3 litCol = vec3(1.0, 0.80, 0.36);
-    vec3 base = mix(shadowCol, litCol, clamp(lit, 0.0, 1.0));
-    vec3 far = cm_webPalette(clamp(vT * 1.15, 0.0, 1.0));
-    base = mix(base, far, smoothstep(0.35, 0.95, vT) * 0.55);
-
-    // Additive gains are deliberately conservative: the ribbons are drawn with
-    // AdditiveBlending, and any clipping here turns the whole web into flat white,
-    // which swallows the redshifted galaxies rendered on top of it.
-    vec3 col = base * (0.30 + strand * 0.34);
-    col += base * bead * 0.85;
-    col += vec3(1.0, 0.86, 0.62) * pow(bead, 3.0) * 0.40;
-    col += base * bead2 * 0.42;
-    col += vec3(0.7, 0.86, 1.0) * rim * 0.26;
-
-    // Outer ends thin out (spec: the web "edge" is just sparser strands), so the
-    // deep-red recession threads layered on top are not swallowed by additive ribbon.
-    float fade = smoothstep(1.02, 0.72, vT) * mix(1.0, 0.34, smoothstep(0.34, 0.92, vT));
-    float alpha = (body * (0.3 + strand * 0.25) + bead * 0.55 + bead2 * 0.3 + rim * 0.25) * fade;
-    alpha *= mix(1.0, 0.26, smoothstep(2400.0, 9000.0, vDist));
-    if (alpha < 0.006) discard;
-    gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.95));
-  }
-`;
-
-const NODE_VERTEX = `
-  attribute float aSeed;
-  varying vec2 vUv;
-  varying float vSeed;
-  void main() {
-    vUv = uv;
-    vSeed = aSeed;
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-  }
-`;
-
-const NODE_FRAGMENT = `
-  uniform float uTime;
-  varying vec2 vUv;
-  varying float vSeed;
-  void main() {
-    vec2 p = vUv * 2.0 - 1.0;
-    float r = length(p);
-    if (r > 1.0) discard;
-    float core = smoothstep(0.34, 0.0, r);
-    float halo = smoothstep(0.95, 0.2, r);
-    float spike = pow(max(0.0, 1.0 - abs(p.y) * 12.0), 2.0) + pow(max(0.0, 1.0 - abs(p.x) * 12.0), 2.0);
-    spike *= pow(max(0.0, 1.0 - r), 1.6);
-    float pulse = 0.82 + 0.18 * sin(uTime * 1.6 + vSeed * 40.0);
-    vec3 gold = vec3(1.0, 0.80, 0.36);
-    vec3 white = vec3(1.0, 0.97, 0.9);
-    vec3 col = mix(gold, white, core);
-    float alpha = clamp(core * 1.15 + halo * 0.34 + spike * 0.5, 0.0, 1.0) * pulse;
-    if (alpha < 0.01) discard;
+    // Ends dissolve into the dark, never a hard cut. Near the core the filament
+    // hands off to the layered core shell instead of stacking onto it.
+    float fade = smoothstep(1.0, 0.86, vT) * smoothstep(0.0, 0.12, vT);
+    float alpha = clamp((0.28 + body * 0.5 + rim * 0.4) * fade * mix(1.0, 0.35, smoothstep(6000.0, 16000.0, vDist)), 0.0, 1.0);
+    if (alpha < 0.012) discard;
     gl_FragColor = vec4(col, alpha);
   }
 `;
 
+// ---------------- surface star particles ----------------
+
+const PARTICLE_VERTEX = `
+  attribute float aT;
+  attribute float aSeed;
+  attribute vec3 aColor;
+  attribute float aSize;
+  uniform float uTime;
+  uniform float uWaveAmp;
+  uniform float uWaveFreq;
+  uniform float uWavePhase;
+  uniform float uWaveVel;
+  uniform vec3 uWaveDir;
+  uniform float uPixelRatio;
+  varying vec3 vColor;
+  varying float vSeed;
+  varying float vT;
+
+  void main() {
+    vT = aT;
+    vColor = aColor;
+    vSeed = aSeed;
+    float wave = sin(aT * uWaveFreq * 6.28318 + uWavePhase - uTime * uWaveVel);
+    float envelope = sin(clamp(aT, 0.0, 1.0) * 3.14159);
+    vec3 displaced = position + uWaveDir * (wave * uWaveAmp * envelope);
+
+    vec4 mv = modelViewMatrix * vec4(displaced, 1.0);
+    float dist = max(0.001, -mv.z);
+    // Size: 1.2-3px world-projected, never smaller than ~1px.
+    float size = aSize * uPixelRatio * (300.0 / max(dist, 1.0));
+    gl_PointSize = clamp(size, 1.0, 5.0);
+    gl_Position = projectionMatrix * mv;
+  }
+`;
+
+const PARTICLE_FRAGMENT = `
+  uniform float uTime;
+  varying vec3 vColor;
+  varying float vSeed;
+  varying float vT;
+
+  void main() {
+    vec2 p = gl_PointCoord * 2.0 - 1.0;
+    float r = length(p);
+    float core = smoothstep(1.0, 0.0, r);
+    float halo = smoothstep(1.0, 0.35, r) * 0.45;
+    float twinkle = 0.72 + 0.28 * sin(uTime * (1.2 + fract(vSeed * 37.0) * 2.4) + vSeed * 57.0);
+    float alpha = (core + halo) * twinkle;
+    if (alpha < 0.02) discard;
+    gl_FragColor = vec4(vColor * (1.0 + core * 0.8), alpha);
+  }
+`;
+
+// ---------------- module ----------------
+
 export function createCosmicWeb(options = {}) {
   const topology = options.topology;
   const commonPrefix = options.commonPrefix || '';
-  const segments = options.segments ?? 132;
+  const quality = options.quality === 'low' || options.quality === 'medium' ? options.quality : 'high';
   const group = new THREE.Group();
   group.name = 'cosmicWeb';
   const disposables = [];
 
-  // ---- core node ----
-  const coreGeo = new THREE.PlaneGeometry(1, 1);
-  const coreMat = new THREE.ShaderMaterial({
-    vertexShader: CORE_VERTEX,
-    fragmentShader: commonPrefix + '\n' + CORE_FRAGMENT,
-    uniforms: { uTime: { value: 0 }, uPulse: { value: 0 } },
-    transparent: true,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending
-  });
-  const core = new THREE.Mesh(coreGeo, coreMat);
-  core.scale.setScalar(topology.coreRadius * 2.6);
-  core.renderOrder = 4;
-  group.add(core);
+  const tubeSegs = quality === 'low' ? 40 : quality === 'medium' ? 52 : 64;
+  const tubeRing = quality === 'low' ? 6 : 8;
+  const perFilParticles = quality === 'low' ? 1400 : quality === 'medium' ? 2400 : 4200;
 
-  const burstMat = new THREE.ShaderMaterial({
-    vertexShader: CORE_VERTEX,
-    fragmentShader: commonPrefix + '\n' + BURST_FRAGMENT,
-    uniforms: { uTime: { value: 0 }, uPulse: { value: 0 } },
-    transparent: true,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending
-  });
-  const burst = new THREE.Mesh(coreGeo, burstMat);
-  // Star-burst must read as crisp rays around a small core, never a screen-filling wash.
-  burst.scale.setScalar(topology.coreRadius * 4.2);
-  burst.renderOrder = 3;
-  group.add(burst);
-  disposables.push(coreGeo, coreMat, burstMat);
+  const tubeMeshes = [];
+  const tubeUniforms = [];
+  const particleMeshes = [];
+  const particleUniforms = [];
+  const drawCalls = topology.filaments.length * 2;
 
-  // ---- filament ribbons (single merged buffer, GPU-animated) ----
-  const filaments = topology.filaments;
-  const vertsPerFil = (segments + 1) * 2;
-  const totalVerts = filaments.length * vertsPerFil;
-  const positions = new Float32Array(totalVerts * 3);
-  const tangents = new Float32Array(totalVerts * 3);
-  const aT = new Float32Array(totalVerts);
-  const aSide = new Float32Array(totalVerts);
-  const aWidth = new Float32Array(totalVerts);
-  const aFil = new Float32Array(totalVerts);
-  const indices = [];
+  const tmp = new THREE.Vector3();
+  const tmp2 = new THREE.Vector3();
+  const up = new THREE.Vector3(0, 1, 0);
 
-  const p0 = new THREE.Vector3();
-  const p1 = new THREE.Vector3();
-  let v = 0;
-  for (let f = 0; f < filaments.length; f++) {
-    const fil = filaments[f];
-    const base = v;
-    for (let s = 0; s <= segments; s++) {
-      const t = s / segments;
-      p0.copy(topology.pointAt(fil, t, 0));
-      p1.copy(topology.pointAt(fil, Math.min(1, t + 1 / segments), 0));
-      const tangent = p1.sub(p0).normalize();
-      // taper: wide near the core, thinning outward
-      const width = fil.width * (1.25 - 0.72 * t);
-      for (let side = 0; side < 2; side++) {
-        const i3 = v * 3;
-        positions[i3] = p0.x;
-        positions[i3 + 1] = p0.y;
-        positions[i3 + 2] = p0.z;
-        tangents[i3] = tangent.x;
-        tangents[i3 + 1] = tangent.y;
-        tangents[i3 + 2] = tangent.z;
-        aT[v] = t;
-        aSide[v] = side === 0 ? -1 : 1;
-        aWidth[v] = width;
-        aFil[v] = f / Math.max(1, filaments.length);
-        v++;
-      }
-      if (s < segments) {
-        const a = base + s * 2;
-        indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
-      }
+  for (const fil of topology.filaments) {
+    // ---- tube geometry along the bent centreline (t=0..1), radius tapered by t ----
+    const pts = [];
+    for (let s = 0; s <= tubeSegs; s++) {
+      const t = s / tubeSegs;
+      pts.push(topology.pointAt(fil, t, 0, new THREE.Vector3()));
     }
+    const taper = (t) => fil.tubeRadius * (1.5 - 0.85 * t);
+    const tubeGeo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), tubeSegs, 1, tubeRing, false);
+    // Re-map: radius per vertex from taper(u along the tube); store aT + wave direction.
+    const pos = tubeGeo.attributes.position;
+    const uv = tubeGeo.attributes.uv;
+    const count = pos.count;
+    const aT = new Float32Array(count);
+    for (let i = 0; i < count; i++) {
+      const t = uv.getX(i);
+      aT[i] = t;
+      // radial direction of this vertex around the centreline (unit radius)
+      const px = pos.getX(i), py = pos.getY(i), pz = pos.getZ(i);
+      tmp.copy(fil.dir);
+      tmp2.set(px, py, pz);
+      const along = tmp2.dot(tmp);
+      tmp2.addScaledVector(tmp, -along).normalize();
+      if (tmp2.lengthSq() < 1e-6) tmp2.set(1, 0, 0);
+      // centreline point = vertex - unit radial; then re-radius with taper
+      const cx = px - tmp2.x, cy = py - tmp2.y, cz = pz - tmp2.z;
+      const rr = taper(t);
+      pos.setXYZ(i, cx + tmp2.x * rr, cy + tmp2.y * rr, cz + tmp2.z * rr);
+    }
+    tubeGeo.setAttribute('aT', new THREE.BufferAttribute(aT, 1));
+    tubeGeo.computeVertexNormals();
+
+    const tubeMat = new THREE.ShaderMaterial({
+      vertexShader: TUBE_VERTEX,
+      fragmentShader: commonPrefix + '\n' + WEB_GLSL + '\n' + TUBE_FRAGMENT,
+      uniforms: {
+        uTime: { value: 0 },
+        uWaveAmp: { value: fil.waveAmp },
+        uWaveFreq: { value: fil.waveFreq },
+        uWavePhase: { value: fil.wavePhase },
+        uWaveVel: { value: fil.waveVel },
+        uWaveDir: { value: fil.bendAxis.clone().normalize() }
+      },
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending
+    });
+    const tube = new THREE.Mesh(tubeGeo, tubeMat);
+    tube.frustumCulled = false;
+    tube.renderOrder = 2;
+    group.add(tube);
+    tubeMeshes.push(tube);
+    tubeUniforms.push(tubeMat.uniforms);
+    disposables.push(tubeGeo, tubeMat);
+
+    // ---- surface star particles ----
+    const pCount = perFilParticles;
+    const pPos = new Float32Array(pCount * 3);
+    const pT = new Float32Array(pCount);
+    const pSeed = new Float32Array(pCount);
+    const pColor = new Float32Array(pCount * 3);
+    const pSize = new Float32Array(pCount);
+
+    const rand = makeRng((options.seed ?? 20240805) + fil.index * 7919);
+    const palette = [
+      new THREE.Color(1.0, 0.78, 0.34),
+      new THREE.Color(1.0, 0.46, 0.16),
+      new THREE.Color(0.86, 0.44, 0.72),
+      new THREE.Color(0.52, 0.38, 0.88),
+      new THREE.Color(0.60, 0.78, 1.0),
+      new THREE.Color(0.36, 0.42, 0.92)
+    ];
+    const cTmp = new THREE.Color();
+    const pCenter = new THREE.Vector3();
+    const b1 = new THREE.Vector3();
+    const b2 = new THREE.Vector3();
+
+    for (let i = 0; i < pCount; i++) {
+      // Density bias: more particles near the core, thinning toward the end.
+      // The layer starts at the core-shell surface (t=0.05), never inside it,
+      // so the tube convergence region cannot bloom white.
+      const u = rand();
+      const t = 0.05 + Math.pow(u, 0.72) * 0.95;
+      pT[i] = t;
+      topology.pointAt(fil, t, 0, pCenter);
+      // Radial bias: dense near the axis, sparse at the surface.
+      const r1 = rand(), r2 = rand();
+      const gauss = Math.sqrt(-2 * Math.log(1e-6 + r1)) * Math.cos(TAU * r2);
+      const radial = Math.min(1, Math.abs(gauss) * 0.62);
+      const ang = rand() * TAU;
+      up.set(0, 1, 0);
+      if (Math.abs(fil.dir.dot(up)) > 0.92) up.set(1, 0, 0);
+      b1.crossVectors(fil.dir, up).normalize();
+      b2.crossVectors(b1, fil.dir).normalize();
+      const r = radial * taper(t);
+      pPos[i * 3] = pCenter.x + (Math.cos(ang) * b1.x + Math.sin(ang) * b2.x) * r;
+      pPos[i * 3 + 1] = pCenter.y + (Math.cos(ang) * b1.y + Math.sin(ang) * b2.y) * r;
+      pPos[i * 3 + 2] = pCenter.z + (Math.cos(ang) * b1.z + Math.sin(ang) * b2.z) * r;
+      pSeed[i] = rand();
+      // colour along the filament palette + per-particle scatter
+      const tf = Math.min(0.999, Math.max(0, t));
+      const seg = tf * 5;
+      const segI = Math.min(4, Math.floor(seg));
+      const f = seg - segI;
+      cTmp.copy(palette[segI]).lerp(palette[segI + 1], f);
+      const scatter = 0.88 + rand() * 0.24;
+      pColor[i * 3] = cTmp.r * scatter;
+      pColor[i * 3 + 1] = cTmp.g * scatter;
+      pColor[i * 3 + 2] = cTmp.b * scatter;
+      pSize[i] = 1.1 + rand() * 2.2;
+    }
+
+    const pGeo = new THREE.BufferGeometry();
+    pGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3));
+    pGeo.setAttribute('aT', new THREE.BufferAttribute(pT, 1));
+    pGeo.setAttribute('aSeed', new THREE.BufferAttribute(pSeed, 1));
+    pGeo.setAttribute('aColor', new THREE.BufferAttribute(pColor, 3));
+    pGeo.setAttribute('aSize', new THREE.BufferAttribute(pSize, 1));
+
+    const pMat = new THREE.ShaderMaterial({
+      vertexShader: PARTICLE_VERTEX,
+      fragmentShader: commonPrefix + '\n' + PARTICLE_FRAGMENT,
+      uniforms: {
+        uTime: { value: 0 },
+        uWaveAmp: { value: fil.waveAmp },
+        uWaveFreq: { value: fil.waveFreq },
+        uWavePhase: { value: fil.wavePhase },
+        uWaveVel: { value: fil.waveVel },
+        uWaveDir: { value: fil.bendAxis.clone().normalize() },
+        uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) }
+      },
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending
+    });
+    const particles = new THREE.Points(pGeo, pMat);
+    particles.frustumCulled = false;
+    particles.renderOrder = 3;
+    group.add(particles);
+    particleMeshes.push(particles);
+    particleUniforms.push(pMat.uniforms);
+    disposables.push(pGeo, pMat);
   }
-
-  const filGeo = new THREE.BufferGeometry();
-  filGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  filGeo.setAttribute('normal', new THREE.BufferAttribute(tangents, 3));
-  filGeo.setAttribute('aT', new THREE.BufferAttribute(aT, 1));
-  filGeo.setAttribute('aSide', new THREE.BufferAttribute(aSide, 1));
-  filGeo.setAttribute('aWidth', new THREE.BufferAttribute(aWidth, 1));
-  filGeo.setAttribute('aFil', new THREE.BufferAttribute(aFil, 1));
-  filGeo.setIndex(indices);
-  filGeo.computeBoundingSphere();
-
-  const filMat = new THREE.ShaderMaterial({
-    vertexShader: FILAMENT_VERTEX,
-    fragmentShader: commonPrefix + '\n' + FILAMENT_FRAGMENT,
-    uniforms: {
-      uTime: { value: 0 },
-      uCoreGlow: { value: 1 },
-      uMinPixels: { value: options.minFilamentPixels ?? 22 },
-      uViewHeight: { value: 900 }
-    },
-    transparent: true,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-    blending: THREE.AdditiveBlending
-  });
-  const ribbons = new THREE.Mesh(filGeo, filMat);
-  ribbons.frustumCulled = false;
-  ribbons.renderOrder = 2;
-  group.add(ribbons);
-  disposables.push(filGeo, filMat);
-
-  // ---- secondary nodes (billboards riding the filament wave) ----
-  const nodeList = [];
-  for (const fil of filaments) {
-    for (const node of fil.nodes) nodeList.push({ fil, node });
-  }
-  const nodeGeo = new THREE.PlaneGeometry(1, 1);
-  const nodeInstGeo = new THREE.InstancedBufferGeometry();
-  nodeInstGeo.index = nodeGeo.index;
-  nodeInstGeo.attributes.position = nodeGeo.attributes.position;
-  nodeInstGeo.attributes.uv = nodeGeo.attributes.uv;
-  nodeInstGeo.instanceCount = nodeList.length;
-  const nodeSeeds = new Float32Array(nodeList.length);
-  for (let i = 0; i < nodeList.length; i++) nodeSeeds[i] = nodeList[i].node.phase / TAU;
-  nodeInstGeo.setAttribute('aSeed', new THREE.InstancedBufferAttribute(nodeSeeds, 1));
-
-  const nodeMat = new THREE.ShaderMaterial({
-    vertexShader: NODE_VERTEX,
-    fragmentShader: NODE_FRAGMENT,
-    uniforms: { uTime: { value: 0 } },
-    transparent: true,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending
-  });
-  const nodeMesh = new THREE.InstancedMesh(nodeGeo, nodeMat, nodeList.length);
-  nodeMesh.frustumCulled = false;
-  nodeMesh.renderOrder = 4;
-  nodeMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-  group.add(nodeMesh);
-  disposables.push(nodeGeo, nodeInstGeo, nodeMat);
-
-  const scratchPos = new THREE.Vector3();
-  const scratchMat = new THREE.Matrix4();
-  const scratchQuat = new THREE.Quaternion();
-  const scratchScale = new THREE.Vector3();
 
   const api = {
     object3D: group,
     topology,
-    nodeList,
-    drawCalls: 4,
-    corePulse: 0,
-    setViewHeight(h) {
-      filMat.uniforms.uViewHeight.value = Math.max(1, h);
+    drawCalls,
+    setPixelRatio(v) {
+      for (const u of particleUniforms) u.uPixelRatio.value = Math.max(1, v || 1);
     },
-    // World position of a secondary node at the current wave time — galaxies hang off this.
-    nodePosition(entry, time, out = new THREE.Vector3()) {
-      return out.copy(topology.pointAt(entry.fil, entry.node.t, time));
-    },
-    update(dt, time, camera) {
-      // 8s breathing pulse
-      const pulse = 0.5 + 0.5 * Math.sin((time / 8) * TAU);
-      api.corePulse = pulse;
-      coreMat.uniforms.uTime.value = time;
-      coreMat.uniforms.uPulse.value = pulse;
-      burstMat.uniforms.uTime.value = time;
-      burstMat.uniforms.uPulse.value = pulse;
-      filMat.uniforms.uTime.value = time;
-      filMat.uniforms.uCoreGlow.value = 0.82 + pulse * 0.4;
-      nodeMat.uniforms.uTime.value = time;
-
-      core.quaternion.copy(camera.quaternion);
-      burst.quaternion.copy(camera.quaternion);
-
-      for (let i = 0; i < nodeList.length; i++) {
-        const entry = nodeList[i];
-        api.nodePosition(entry, time, scratchPos);
-        const s = entry.node.radius * (1.9 + Math.sin(time * 1.3 + entry.node.phase) * 0.16);
-        scratchScale.set(s, s, s);
-        scratchMat.compose(scratchPos, camera.quaternion, scratchScale);
-        nodeMesh.setMatrixAt(i, scratchMat);
-      }
-      nodeMesh.instanceMatrix.needsUpdate = true;
+    update(dt, time) {
+      for (const u of tubeUniforms) u.uTime.value = time;
+      for (const u of particleUniforms) u.uTime.value = time;
+      void dt;
     },
     dispose() {
       for (const d of disposables) d.dispose?.();
       disposables.length = 0;
-      nodeList.length = 0;
+      tubeMeshes.length = 0;
+      particleMeshes.length = 0;
       group.removeFromParent();
     }
   };
-
-  // silence unused-scratch lint concerns
-  void scratchQuat;
 
   return api;
 }

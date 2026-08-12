@@ -1,10 +1,10 @@
 const RendererRegistry = {
   darkMatter: async () => {
-    const { DarkMatterRenderer } = await import('../renderers/DarkMatterRenderer.js?v=m8-v3-2');
+    const { DarkMatterRenderer } = await import('../renderers/DarkMatterRenderer.js?v=m8-v7-04');
     return DarkMatterRenderer;
   },
   redshift: async () => {
-    const { RedshiftRenderer } = await import('../renderers/RedshiftRenderer.js?v=m9-cosmicweb-3');
+const { RedshiftRenderer } = await import('../renderers/RedshiftRenderer.js?v=m9-cosmicweb-13');
     return RedshiftRenderer;
   },
   eventHorizon: async () => {
