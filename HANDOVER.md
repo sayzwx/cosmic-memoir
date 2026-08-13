@@ -62,7 +62,28 @@ Vite multi-page site:
 - Planning is split into page experience, journey and controls, content system, shared rendering foundation, and five independent chapter scenes.
 - Current full Chinese handover: `docs/HANDOVER_2026-07-29.md` (updated 2026-07-31).
 
-## Latest Session (2026-08-03) — M8 v3.5 polish, NOT yet published
+## Latest Session (2026-08-13) — Cube bloom rebuild: volume-cloud crystal orbs, core energy source, hover labels
+
+Branch `m8-v3-dev`. Cube module version bumped to `m8-v7-06` (bump on every cube change so browsers don't serve the stale module). Worktree clean after commit; published to `gh-pages`.
+
+### Changes (3 files)
+1. `engine/renderers/darkMatter/CosmicAetherCube.js` — bloom (chapter-select expansion) rebuilt:
+   - **Crystal orbs**: removed the flat shaded "plastic-ball" surface sphere; replaced with an in-built ray-marched **volume cloud** wrapped in a transparent **crystal shell**. The volume shader (`VOLUME_CLOUD`) marches the camera ray through a 3D fbm density field (center lighting + slow drift + rotation), 5 distinct forms via `uType` (supernova shell / blue spiral / tricolor collision / stellar nursery / spiral smoke-ring). The shell (`CRYSTAL_SHELL`) adds fresnel RGB dispersion, energy flow lines and speculars, brightening on hover. Old `BRANCH_NEBULA_*` shaders are now dead constants (kept in file).
+   - **Core energy source**: new white-hot stellar core orb (`CORE_ORB`, turbulence + pulse + glow); glow layers 3→4 (added near-core hot layer); accretion-disc particles 140→220 with brighter opacity.
+   - **Hover labels**: chapter-name labels no longer always visible — they fade in only while hovering the matching orb (`bloomHoverFade` smoothing); hover also brightens shell / volume cloud / connGlow.
+   - `f.crystalShell` added to `bloomFaces`; FLY/SWALLOW stages updated to fade/move it together with the orb.
+2. `engine/renderers/RedshiftRenderer.js` — added `pointermove` → `setBloomHover` (M9 was missing hover detection); `CUBE_MODULE_VERSION` → `m8-v7-06`.
+3. `engine/renderers/DarkMatterRenderer.js` — `CUBE_MODULE_VERSION` → `m8-v7-06`.
+
+### Verification
+- `npm test`: 97/97 passed. `npm run build`: passed. `node --check` on all changed files: passed.
+- Local E2E (vite dev): cube open → expansion → white-hot core orb + 5 crystal orbs (colored) visible; hover shows chapter label; no sceneError.
+
+### Previous sessions (2026-08-12)
+- Release (commit `f1e1d7a`): M8 cube v6 rollback & M9 improvements — see README.md.
+- Cleanup (commit `21369f3`): removed unused `@react-three/drei`, dead `engine/renderers/redshift/recessionGalaxies.js`, debug `screenshot_raw.txt`; `.gitignore` gains `.vite/`.
+
+## Previous Session (2026-08-03) — M8 v3.5 polish (published)
 
 Changes made on branch `m8-v3-dev` (worktree clean before this session, now dirty with these 4 files):
 
@@ -102,10 +123,10 @@ npx gh-pages -d dist -b gh-pages -m "deploy: message"
 
 ## Verification
 
-- Tests: 93 Vitest tests
+- Tests: 97 Vitest tests
 - Latest `npm run build`: passed
-- Latest `npm test`: passed (93/93)
-- M8 JavaScript syntax and data-contract checks: passed
+- Latest `npm test`: passed (97/97)
+- M8/M9 JavaScript syntax and data-contract checks: passed
 - Published branch: `gh-pages`
 - Online URL: https://sayzwx.github.io/cosmic-memoir/
 
@@ -114,4 +135,4 @@ npx gh-pages -d dist -b gh-pages -m "deploy: message"
 - Keep the accretion flow in `GalaxyParticles`; standalone rings look disconnected.
 - Preserve world-fixed deep-space objects; do not attach them to the camera.
 - Screenshot files in the repo root are untracked and should not be committed unintentionally.
-- M8 v3.5 polish (see above) is uncommitted work on `m8-v3-dev`; commit after user acceptance.
+- All 2026-08-03 / 08-12 / 08-13 work is committed on `m8-v3-dev` and published to `gh-pages`; see Latest Session.
