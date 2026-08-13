@@ -1,6 +1,6 @@
 import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js";
 import { CelestialRenderer } from "../core/CelestialRenderer.js";
-const CUBE_MODULE_VERSION = "m8-v7-05";
+const CUBE_MODULE_VERSION = "m8-v7-06";
 import { createDeepSpaceField } from "./darkMatter/DeepSpaceField.js";
 import { createCosmicVolumeBackdrop } from "./darkMatter/CosmicVolumeBackdrop.js";
 import { createSharpCosmicWeb } from "./darkMatter/SharpCosmicWeb.js";

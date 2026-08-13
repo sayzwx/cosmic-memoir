@@ -17,7 +17,7 @@ import { createNebulaBackdrop } from './redshift/nebulaBackdrop.js?v=m9nb14';
 const SHADER_REVISION = 'web-1';
 // AetherCube 共享魔方模块版本：与主窗口统一 bump（同 M8 的 CUBE_MODULE_VERSION 约定），
 // 动态 import 加 ?v= 做缓存控制，避免浏览器命中旧缓存导致接口不一致。
-const CUBE_MODULE_VERSION = 'm8-v7-05';
+const CUBE_MODULE_VERSION = 'm8-v7-06';
 // 魔方挂载位置与尺寸：M9 世界尺度大（相机起点 (-500,250,1900) 看向原点核心），
 // 魔方放在核心与相机之间偏上，位于相机起始视野内、不遮挡交互主体。
 // size=32 时壳几何视觉直径约 2.14*32 ≈ 68；点击后相机 focusOn 拉到 ~256 处，
@@ -244,6 +244,14 @@ export class RedshiftRenderer extends CelestialRenderer {
 
     this.bindEvent(window, 'keydown', event => this._onKeyDownInternal(event));
     this.bindEvent(window, 'keyup', event => this._onKeyUpInternal(event));
+    // 魔方章节选择展开时：悬停晶体球 → 浮现章节名（与 M8 一致）
+    this.bindEvent(this.canvas, 'pointermove', (event) => {
+      if (this.aetherCube?.isSelectActive?.() && this._setNdc(event.clientX, event.clientY)) {
+        this.raycaster.setFromCamera(this.ndc, this.camera);
+        const hits = this.raycaster.intersectObjects(this.aetherCube.getSelectTargets(), false);
+        this.aetherCube.setBloomHover(hits.length > 0 ? hits[0].object.userData.faceIndex : -1);
+      }
+    });
     this.bindEvent(window, 'spatialMemoryReturnOverview', event => {
       const detail = event.detail || {};
       if (detail.memoryId && detail.memoryId !== this.memoryId) return;
